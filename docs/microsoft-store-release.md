@@ -112,22 +112,25 @@ This exercises the full dual-architecture `x64` + `ARM64` Native AOT + `MakePri.
 
 ## 4. Interactive Windows 11 WACK Certification Gate (`tools/run-wack.ps1`)
 
-Microsoft Store certification runs the Windows App Certification Kit (WACK). Because WACK requires an interactive desktop session (non-Session 0, UAC `EnableLUA == 1`, physical display resolution `>= 1024x768` or `>= 768x1024`), it cannot execute inside headless GitHub Actions runners and MUST be run on a real Windows 11 test machine before uploading to Partner Center:
+Microsoft Store certification runs the Windows App Certification Kit (WACK). Because WACK requires an **elevated Administrator**, interactive desktop session (non-Session 0, UAC `EnableLUA == 1`, physical display resolution `>= 1024x768` or `>= 768x1024`), it cannot execute inside headless GitHub Actions runners and MUST be run on a real Windows 11 test machine before uploading to Partner Center.
+
+> **Unsigned Store `.msixbundle` vs. local WACK (`0x800B0100`):** `windows-release.yml` intentionally produces an **unsigned** `.msixbundle` inside `.msixupload` so Microsoft Store signs it during ingestion. Because `appcert.exe` installs the package locally and rejects unsigned packages (`TRUST_E_NOSIGNATURE`), **never sign the upload artifact itself**: copy `TotalDrop-<ver>.msixbundle` to a temporary scratch path, sign ONLY the scratch copy with an ephemeral SHA-256 certificate matching `Identity/@Publisher`, import its public `.cer` into `LocalMachine\TrustedPeople` for the duration of the WACK run, and delete both the scratch copy and ephemeral certificate immediately after WACK finishes.
 
 ```powershell
-# Run WACK against the unified dual-arch bundle (or an ephemeral self-signed local build)
+# Run WACK from an elevated Administrator PowerShell 7+ desktop session against
+# a signed, locally trusted scratch copy of the dual-arch .msixbundle:
 pwsh -NoProfile -File .\tools\run-wack.ps1 `
-  -PackagePath .\dist\store\TotalDrop-1.0.1.0.msixbundle `
+  -PackagePath $env:TEMP\wack-scratch\TotalDrop-1.0.1.0.msixbundle `
   -ReportPath .\dist\store\wack-report.xml
 
-# Re-verify an existing WACK XML report in headless automation / CI
+# Re-verify an existing WACK XML report in headless automation / CI:
 pwsh -NoProfile -File .\tools\run-wack.ps1 `
   -CheckReportOnly `
   -ReportPath .\dist\store\wack-report.xml
 ```
 
 `tools/run-wack.ps1` automatically:
-1. Verifies non-Session 0 interactive desktop, UAC `EnableLUA == 1`, and physical display resolution via Win32 `EnumDisplaySettingsW`.
+1. Verifies Administrator elevation, non-Session 0 interactive desktop, UAC `EnableLUA == 1`, physical display resolution via Win32 `EnumDisplaySettingsW`, and that the target package carries a valid, locally trusted Authenticode signature (failing fast with remediation instructions if passed an unsigned Store `.msixbundle`).
 2. Locates `appcert.exe` via Windows Kits registry `KitsRoot10`, standard SDK paths, or `PATH`.
 3. Deletes any stale report, runs `appcert.exe reset` cleanly before `appcert.exe test -appxpackagepath <pkg> -reportoutputpath <xml>`.
 4. Parses the XML with DTD processing prohibited (`XmlResolver = $null`, catching `XmlException` cleanly) and fails non-zero unless `<REPORT>` declares a single `OVERALL_RESULT="PASS"` attribute (rejecting missing or duplicate case-variant attributes), at least one `<TEST>` element exists, and every `<TEST>` element supplies exactly one `RESULT` value—either the real Windows 11 `appcert.exe` child `<RESULT><![CDATA[...]]></RESULT>` element or a `RESULT="..."` attribute (rejecting missing or duplicate/conflicting values)—whose trimmed uppercase value is in the explicit allowlist (`PASS`, `NOT APPLICABLE`, `SKIPPED`), printing every non-passing test name and raw result explicitly.
@@ -144,15 +147,15 @@ Because Individual Microsoft Partner Center accounts cannot attach a Microsoft E
    - Privacy Policy URL: `https://totaldrop.app/privacy/` (35 languages).
    - Support contact: `hello@totaldrop.app`.
    - Website: `https://totaldrop.app`.
-3. **Age ratings:** Complete the IARC questionnaire accurately (zero user-generated public feeds, zero purchases, zero location sharing, zero data collection).
+3. **Age ratings:** Complete the IARC questionnaire accurately (zero user-generated public feeds, zero purchases, zero location sharing, zero accounts/tracking/analytics; transient network IP processing for rendezvous/relay and Microsoft Store installation telemetry are disclosed at `https://totaldrop.app/privacy/`).
 4. **Packages:**
    - Upload `TotalDrop-<version>.msixupload` (containing the dual-arch `x64` + `ARM64` `.msixbundle` and `.appxsym` symbols — **never** a bare `.msix`).
    - Verify Partner Center parses both `x64` and `ARM64` slices with `Windows.Desktop`, `MinVersion 10.0.19041.0`, and `Microsoft.WindowsAppRuntime.1.8`.
-5. **Store listings (35 verified Microsoft Store languages):**
+5. **Store listings (35 Microsoft Store locales — 2 human-reviewed, 33 draft):**
    - Source all localized fields (`Title`, `ShortDescription`, `Description`, 9 `Features` bullets, 7 `SearchTerms`, `ReleaseNotes`, `PrivacyPolicyUrl`, `SupportContact`) directly from `packaging/store-listings/store-listings.json` / `store-listings.csv` (generated by `tools/generate-store-listings.py`).
-   - Start Flight #1 with human-reviewed `en` (`en-us`) and `tr` (`tr`) if staged rollout is preferred, expanding to all 35 verified Store languages before public launch.
+   - Per `l10n/status.json`, `en` (`en-us`) and `tr` (`tr`) are human-reviewed while the remaining 33 locales are machine-drafted translations. Start Flight #1 with `en-us` and `tr` if staged rollout is preferred, and review draft locales as needed before expanding public listings.
    - **Mandatory screenshot rule:** Every configured listing language MUST include at least `1` desktop `.png` screenshot (`1366x768` to `3840x2160`, `<= 50 MiB`, max `10` per language) covering Light mode, Dark mode, and RTL layout (`ar`, `fa`, `he`, `ur`), with zero third-party/OS vendor logos or trademarks.
-   - **Policy 10.1 accuracy note (`metainfoAbout`):** TotalDrop's shared cross-platform `l10n/app/app_*.arb` `metainfoAbout` intro string mentions *"share a short code or a QR code"*. Before public Store submission, ensure either QR code rendering is enabled on `SendPage` or a Windows-specific `l10n/` description PR aligns the copy strictly with shipped UI behavior (ADR 0016).
+   - **Policy 10.1 accuracy enforcement:** `tools/generate-store-listings.py` composes all 35 Store descriptions strictly from Windows-accurate `l10n/app/app_*.arb` keys (excluding Linux/mobile QR copy and rejecting `"QR"` in `PROHIBITED_WORD_TERMS`) so listing text matches the shipped Windows 11 UI 1:1.
 6. **Submission options (Notes for certification):**
    - Paste the complete prepared text from [docs/store-certification-notes.md](store-certification-notes.md) covering `rescap:runFullTrust`, `desktop2:FirewallRules`, zero-account reviewer test steps, and the explicit no-self-updater statement.
 7. **Package Flights closed testing -> Public promotion:**
@@ -190,11 +193,11 @@ Every PR below follows standard TotalDrop governance (100% English issue, branch
    ```
 
 ### 6.2 `totaldrop` (Threat Model, Design Doc & 35-Language READMEs)
-1. **`docs/tehdit-modeli.md` (`T12` and trust boundaries):**
+1. **`docs/threat-model.md` (`T12` and trust boundaries):**
    - Add Microsoft Store to `T12` alongside Google Play, GitHub Releases, and `totaldrop.app`.
    - Document the Store re-signing provenance caveat (GitHub Actions Sigstore OIDC attestations verify the pre-submission `.msixupload`/`.msixbundle` but cannot be verified directly against the Store-re-signed installed binary; Partner Center account custody is the single point of trust).
    - Add an explicit Windows `rescap:runFullTrust` entry stating that the MSIX runs at Medium Integrity Level without an AppContainer filesystem/process sandbox (contrasted with Linux Flatpak isolation in `T15`).
-2. **`docs/tasarim.md`:**
+2. **`docs/design.md`:**
    - Add the Windows 11 platform row (WinUI 3 Fluent 2, `MicaBackdrop` -> `DesktopAcrylicBackdrop` -> solid surface fallback, `ExtendsContentIntoTitleBar`, `UISettings`/`AccessibilitySettings`/`ThemeSettings`).
    - Add Windows `ui-winui3-fluent2/Views/SendPage.xaml(.cs)`, `ui-winui3-fluent2/Views/ReceivePage.xaml(.cs)`, and `ui-winui3-fluent2/MainWindow.xaml.cs` (`UISettings.AnimationsEnabled` reduced-motion gate) to the Motion section.
 3. **`README.md` & 34 `docs/readme/README.<tag>.md`:**

@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-using System.Runtime.InteropServices;
 using Microsoft.UI;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -29,14 +27,15 @@ namespace TotalDrop.WinUI.Views;
 public sealed partial class ReceivePage : Page
 {
     private readonly UISettings _uiSettings = new();
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pollTimer;
     private bool _koseAnimating;
+    private bool _isPickerOpen;
     private ContentDialog? _activeCancelDialog;
 
-    public ReceiveViewModel ViewModel { get; private set; } = new();
+    public ReceiveViewModel ViewModel { get; private set; } = ReceiveViewModel.CreateDesignPlaceholder();
 
     public ReceivePage()
     {
+        NavigationCacheMode = NavigationCacheMode.Required;
         InitializeComponent();
         Unloaded += OnPageUnloaded;
     }
@@ -49,17 +48,22 @@ public sealed partial class ReceivePage : Page
             ViewModel = vm;
             Bindings.Update();
             RefreshKoseAnimation();
-            if (ViewModel.ActiveSessionId != 0 && ViewModel.IsTransferRunning)
+            if (ViewModel.ActiveSessionId != 0)
             {
-                StartPolling();
-                PollSessionOnce();
+                ViewModel.SessionPollingRequested?.Invoke();
             }
         }
     }
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        StopKoseAnimation();
+        DismissActiveDialog();
+    }
+
     public void ShutdownSession()
     {
-        StopPolling();
         DismissActiveDialog();
         ulong sid = ViewModel.ActiveSessionId;
         if (sid != 0)
@@ -77,12 +81,20 @@ public sealed partial class ReceivePage : Page
             ViewModel.ActiveSessionId = 0;
         }
 
-        RefreshKoseAnimation();
+        StopKoseAnimation();
+    }
+
+    public void StopTrackingBindings()
+    {
+        StopKoseAnimation();
+        DismissActiveDialog();
+        Bindings.StopTracking();
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
-        StopPolling();
+        // Active-session FFI polling is owned by MainWindow so tab switches never stall transfers.
+        StopKoseAnimation();
         DismissActiveDialog();
     }
 
@@ -209,6 +221,11 @@ public sealed partial class ReceivePage : Page
 
     private async void OnPasteClick(object sender, RoutedEventArgs e)
     {
+        if (ViewModel.Phase != ReceivePhase.Idle)
+        {
+            return;
+        }
+
         string pasted;
         try
         {
@@ -220,9 +237,14 @@ public sealed partial class ReceivePage : Page
 
             pasted = await content.GetTextAsync();
         }
-        catch (COMException)
+        catch (Exception)
         {
-            // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN).
+            // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN) or WinRT clipboard failures.
+            return;
+        }
+
+        if (ViewModel.Phase != ReceivePhase.Idle)
+        {
             return;
         }
 
@@ -301,7 +323,7 @@ public sealed partial class ReceivePage : Page
             }
 
             ViewModel.ActiveSessionId = sid;
-            StartPolling();
+            ViewModel.SessionPollingRequested?.Invoke();
             RefreshKoseAnimation();
         }
         catch (DllNotFoundException)
@@ -316,29 +338,47 @@ public sealed partial class ReceivePage : Page
 
     private async void OnChooseDestinationClick(object sender, RoutedEventArgs e)
     {
-        FolderPicker picker = new();
-        picker.FileTypeFilter.Add("*");
-        if (XamlRoot?.ContentIslandEnvironment is not null)
+        if (_isPickerOpen || ViewModel.Phase != ReceivePhase.Offer)
         {
-            nint hwnd = Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId);
-            InitializeWithWindow.Initialize(picker, hwnd);
+            return;
         }
 
-        StorageFolder? folder = await picker.PickSingleFolderAsync();
-        if (folder is not null && !string.IsNullOrWhiteSpace(folder.Path))
+        _isPickerOpen = true;
+        try
         {
-            ViewModel.DestinationFolder = folder.Path;
+            FolderPicker picker = new();
+            picker.FileTypeFilter.Add("*");
+            if (XamlRoot?.ContentIslandEnvironment is not null)
+            {
+                nint hwnd = Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId);
+                InitializeWithWindow.Initialize(picker, hwnd);
+            }
+
+            StorageFolder? folder = await picker.PickSingleFolderAsync();
+            if (ViewModel.Phase == ReceivePhase.Offer && folder is not null && !string.IsNullOrWhiteSpace(folder.Path))
+            {
+                ViewModel.DestinationFolder = folder.Path;
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore transient WinRT folder picker failures.
+        }
+        finally
+        {
+            _isPickerOpen = false;
         }
     }
 
     private void OnAcceptClick(object sender, RoutedEventArgs e)
     {
         ulong sid = ViewModel.ActiveSessionId;
-        if (sid == 0 || ViewModel.Phase != ReceivePhase.Offer)
+        if (sid == 0 || !ViewModel.CanRespondToOffer)
         {
             return;
         }
 
+        ViewModel.OfferActionPending = true;
         try
         {
             int status = ViewModel.IsTextOffer
@@ -347,7 +387,7 @@ public sealed partial class ReceivePage : Page
             if (status == NativeBridge.FfiOk)
             {
                 ViewModel.BeginTransferring();
-                StartPolling();
+                ViewModel.SessionPollingRequested?.Invoke();
                 RefreshKoseAnimation();
             }
             else
@@ -372,15 +412,28 @@ public sealed partial class ReceivePage : Page
     private void OnDeclineClick(object sender, RoutedEventArgs e)
     {
         ulong sid = ViewModel.ActiveSessionId;
-        if (sid == 0 || ViewModel.Phase != ReceivePhase.Offer)
+        if (sid == 0 || !ViewModel.CanRespondToOffer)
         {
             return;
         }
 
+        ViewModel.OfferActionPending = true;
         try
         {
-            _ = NativeBridge.ReceiveDecline(sid);
-            StartPolling();
+            int status = NativeBridge.ReceiveDecline(sid);
+            if (status == NativeBridge.FfiOk)
+            {
+                ViewModel.SessionPollingRequested?.Invoke();
+            }
+            else
+            {
+                ViewModel.ApplySessionEvent(new SessionEventDto(
+                    Event: "failed",
+                    Summary: ViewModel.Strings.ErrorOther,
+                    TechnicalEnglish: $"receive decline returned status {status}"));
+                DestroyCurrentSession();
+                RefreshKoseAnimation();
+            }
         }
         catch (DllNotFoundException)
         {
@@ -404,6 +457,7 @@ public sealed partial class ReceivePage : Page
         ContentDialog dialog = new()
         {
             XamlRoot = XamlRoot,
+            FlowDirection = FlowDirection,
             Title = ViewModel.Strings.CancelTransferTitle,
             Content = ViewModel.Strings.CancelTransferBody,
             PrimaryButtonText = ViewModel.Strings.Stop,
@@ -418,6 +472,10 @@ public sealed partial class ReceivePage : Page
             {
                 CancelActiveSession();
             }
+        }
+        catch (Exception)
+        {
+            // Ignore dialog cancellation when another modal or window close raced.
         }
         finally
         {
@@ -459,7 +517,7 @@ public sealed partial class ReceivePage : Page
             Clipboard.SetContent(pkg);
             ViewModel.TextCopiedFeedbackVisible = true;
         }
-        catch (COMException)
+        catch (Exception)
         {
             // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN).
         }
@@ -493,67 +551,8 @@ public sealed partial class ReceivePage : Page
         }
     }
 
-    private void StartPolling()
-    {
-        if (_pollTimer is null)
-        {
-            _pollTimer = DispatcherQueue.CreateTimer();
-            _pollTimer.Interval = TimeSpan.FromMilliseconds(80);
-            _pollTimer.Tick += OnPollTimerTick;
-        }
-
-        _pollTimer.Start();
-    }
-
-    private void StopPolling()
-    {
-        _pollTimer?.Stop();
-    }
-
-    private void OnPollTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
-    {
-        PollSessionOnce();
-    }
-
-    private void PollSessionOnce()
-    {
-        RefreshKoseAnimation();
-        ulong sid = ViewModel.ActiveSessionId;
-        if (sid == 0)
-        {
-            StopPolling();
-            return;
-        }
-
-        try
-        {
-            if (!NativeBridge.TryPollSessionEvents(sid, out List<SessionEventDto> events, out _))
-            {
-                StopPolling();
-                return;
-            }
-
-            foreach (SessionEventDto ev in events)
-            {
-                ViewModel.ApplySessionEvent(ev);
-                if (ev.Event is "done" or "declined" or "failed")
-                {
-                    DismissActiveDialog();
-                    DestroyCurrentSession();
-                    RefreshKoseAnimation();
-                    break;
-                }
-            }
-        }
-        catch (DllNotFoundException)
-        {
-            StopPolling();
-        }
-    }
-
     private void DestroyCurrentSession()
     {
-        StopPolling();
         ulong sid = ViewModel.ActiveSessionId;
         if (sid != 0)
         {
@@ -572,13 +571,51 @@ public sealed partial class ReceivePage : Page
 
     public void DismissCancelDialog() => DismissActiveDialog();
 
+    public async Task DismissCancelDialogAsync()
+    {
+        ContentDialog? dialog = _activeCancelDialog;
+        if (dialog is null)
+        {
+            return;
+        }
+
+        TaskCompletionSource closedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnClosed(ContentDialog sender, ContentDialogClosedEventArgs args) => closedTcs.TrySetResult();
+        dialog.Closed += OnClosed;
+        try
+        {
+            _activeCancelDialog = null;
+            dialog.Hide();
+            await Task.WhenAny(closedTcs.Task, Task.Delay(250));
+        }
+        catch (Exception)
+        {
+            // Ignore transient WinUI dialog teardown errors.
+        }
+        finally
+        {
+            dialog.Closed -= OnClosed;
+        }
+    }
+
     private void DismissActiveDialog()
     {
         _activeCancelDialog?.Hide();
         _activeCancelDialog = null;
     }
 
-    private void RefreshKoseAnimation()
+    private void StopKoseAnimation()
+    {
+        if (_koseAnimating)
+        {
+            ReceiveKoseStoryboard.Stop();
+            _koseAnimating = false;
+        }
+
+        ReceiveKoseRotate.Angle = 0;
+    }
+
+    public void RefreshKoseAnimation()
     {
         bool shouldAnimate = ViewModel.Phase == ReceivePhase.Connecting && _uiSettings.AnimationsEnabled;
         if (shouldAnimate && !_koseAnimating)
@@ -588,13 +625,7 @@ public sealed partial class ReceivePage : Page
         }
         else if (!shouldAnimate)
         {
-            if (_koseAnimating)
-            {
-                ReceiveKoseStoryboard.Stop();
-                _koseAnimating = false;
-            }
-
-            ReceiveKoseRotate.Angle = 0;
+            StopKoseAnimation();
         }
     }
 }

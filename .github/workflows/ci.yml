@@ -24,6 +24,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  PYTHONUTF8: "1"
 
 jobs:
   rust-bridge:
@@ -108,6 +109,12 @@ jobs:
         run: python3 tools/verify-msix-artifact.py --self-test-bundle
       - name: Verify 6 isolated sub-platform x CPU units
         run: python3 tools/verify-subplatforms.py
+      - name: Verify zero live production endpoint probing in E2E suite
+        run: python3 -B tools/e2e/verify_static_contracts.py --scan-no-prod-probing
+      - name: Self-test MakePri XML dump E2E verifier
+        run: python3 -B tools/e2e/verify_msix_opc.py --self-test-pri
+      - name: Self-test synthetic PE32+ x64/ARM64 hardening E2E verifier
+        run: python3 -B tools/e2e/verify_pe_hardening.py --unit-test-synthetic
 
   windows-msvc-targets:
     name: Windows MSVC targets & manifests
@@ -165,7 +172,8 @@ jobs:
             'target-x86_64/build-x64.ps1',
             'target-arm64/build-arm64.ps1',
             'tools/build-msixbundle.ps1',
-            'tools/run-wack.ps1'
+            'tools/run-wack.ps1',
+            'tools/e2e/Invoke-WindowsE2E.ps1'
           )
           foreach ($script in $scripts) {
             $fullPath = (Resolve-Path -LiteralPath $script).Path
@@ -333,20 +341,28 @@ jobs:
         run: sh subplatforms/msix/x86_64/verify.sh dist
       - name: Deep-verify MSIX contents, PRI dump, PE32+ hardening, CRT isolation & live C ABI
         shell: bash
-        run: >-
-          python tools/verify-msix-artifact.py
-          --msix dist/TotalDrop_0.1.1.0_x64.msix
-          --arch x64
-          --expected-version 0.1.1.0
-          --expect-signed
-          --require-live-smoke
-          --pri-dump dist/work-x64/pri-work-x64/resources-x64.pri.xml
+        run: |
+          set -euo pipefail
+          msix_ver=$(python -c 'import xml.etree.ElementTree as ET; ns="{http://schemas.microsoft.com/appx/manifest/foundation/windows10}"; r=ET.parse("target-x86_64/Package.x64.appxmanifest").getroot(); print(r.find(f"{ns}Identity").attrib["Version"])')
+          python tools/verify-msix-artifact.py \
+            --msix "dist/TotalDrop_${msix_ver}_x64.msix" \
+            --arch x64 \
+            --expected-version "$msix_ver" \
+            --expect-signed \
+            --require-live-smoke \
+            --pri-dump dist/work-x64/pri-work-x64/resources-x64.pri.xml
       - name: Verify ephemeral Authenticode signature on test MSIX
         shell: pwsh
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = "Stop"
-          $msix = (Resolve-Path -LiteralPath "dist\TotalDrop_0.1.1.0_x64.msix").Path
+          [xml]$manifest = Get-Content -LiteralPath "target-x86_64\Package.x64.appxmanifest" -Raw
+          $expectedVer = $manifest.Package.Identity.Version
+          $expectedSubject = $manifest.Package.Identity.Publisher
+          if ([string]::IsNullOrWhiteSpace($expectedSubject)) {
+            throw "Failed to read Identity/@Publisher from target-x86_64\Package.x64.appxmanifest."
+          }
+          $msix = (Resolve-Path -LiteralPath "dist\TotalDrop_${expectedVer}_x64.msix").Path
           $sig = Get-AuthenticodeSignature -FilePath $msix
           Write-Host "Authenticode Status: $($sig.Status)"
           Write-Host "Authenticode StatusMessage: $($sig.StatusMessage)"
@@ -355,8 +371,8 @@ jobs:
           }
           Write-Host "Authenticode Subject: $($sig.SignerCertificate.Subject)"
           Write-Host "Authenticode Algorithm: $($sig.SignerCertificate.SignatureAlgorithm.FriendlyName)"
-          if ($sig.SignerCertificate.Subject -ne "CN=TotalDrop") {
-            throw "Expected Subject 'CN=TotalDrop', got '$($sig.SignerCertificate.Subject)'."
+          if ($sig.SignerCertificate.Subject -ne $expectedSubject) {
+            throw "Expected Subject '$expectedSubject', got '$($sig.SignerCertificate.Subject)'."
           }
           if ($sig.SignerCertificate.SignatureAlgorithm.FriendlyName -notmatch "sha256") {
             throw "Expected SHA-256 signature algorithm, got '$($sig.SignerCertificate.SignatureAlgorithm.FriendlyName)'."
@@ -372,9 +388,26 @@ jobs:
         with:
           name: totaldrop-windows-x64-test-msix
           path: |
-            dist/TotalDrop_0.1.1.0_x64.msix
+            dist/TotalDrop_*_x64.msix
             dist/SHA256SUMS
           if-no-files-found: error
+      - name: Run headless Windows x64 .NET 10 E2E unit & M3 integration tests
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
+          Push-Location ui-winui3-fluent2
+          try {
+            $env:TOTALDROP_FFI_DLL_PATH = (Resolve-Path -LiteralPath "..\target\x86_64-pc-windows-msvc\release\totaldrop_windows_ffi.dll").Path
+            Write-Host "Using native FFI DLL: $($env:TOTALDROP_FFI_DLL_PATH)"
+            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release --filter "FullyQualifiedName!~LoopbackRelayTransferTests" --blame-hang-timeout 2m --verbosity normal
+            if ($LASTEXITCODE -ne 0) {
+              throw "TotalDrop.WinUI.Tests failed with exit code $LASTEXITCODE"
+            }
+          }
+          finally {
+            Pop-Location
+          }
 
   windows-arm64-msix:
     name: Windows ARM64 Native AOT & MSIX
@@ -419,20 +452,28 @@ jobs:
         run: sh subplatforms/msix/arm64/verify.sh dist
       - name: Deep-verify ARM64 MSIX contents, PRI dump, PE32+ hardening, CRT isolation & live C ABI
         shell: bash
-        run: >-
-          python tools/verify-msix-artifact.py
-          --msix dist/TotalDrop_0.1.1.0_arm64.msix
-          --arch arm64
-          --expected-version 0.1.1.0
-          --expect-signed
-          --require-live-smoke
-          --pri-dump dist/work-arm64/pri-work-arm64/resources-arm64.pri.xml
+        run: |
+          set -euo pipefail
+          msix_ver=$(python -c 'import xml.etree.ElementTree as ET; ns="{http://schemas.microsoft.com/appx/manifest/foundation/windows10}"; r=ET.parse("target-arm64/Package.arm64.appxmanifest").getroot(); print(r.find(f"{ns}Identity").attrib["Version"])')
+          python tools/verify-msix-artifact.py \
+            --msix "dist/TotalDrop_${msix_ver}_arm64.msix" \
+            --arch arm64 \
+            --expected-version "$msix_ver" \
+            --expect-signed \
+            --require-live-smoke \
+            --pri-dump dist/work-arm64/pri-work-arm64/resources-arm64.pri.xml
       - name: Verify ephemeral Authenticode signature on test MSIX
         shell: pwsh
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = "Stop"
-          $msix = (Resolve-Path -LiteralPath "dist\TotalDrop_0.1.1.0_arm64.msix").Path
+          [xml]$manifest = Get-Content -LiteralPath "target-arm64\Package.arm64.appxmanifest" -Raw
+          $expectedVer = $manifest.Package.Identity.Version
+          $expectedSubject = $manifest.Package.Identity.Publisher
+          if ([string]::IsNullOrWhiteSpace($expectedSubject)) {
+            throw "Failed to read Identity/@Publisher from target-arm64\Package.arm64.appxmanifest."
+          }
+          $msix = (Resolve-Path -LiteralPath "dist\TotalDrop_${expectedVer}_arm64.msix").Path
           $sig = Get-AuthenticodeSignature -FilePath $msix
           Write-Host "Authenticode Status: $($sig.Status)"
           Write-Host "Authenticode StatusMessage: $($sig.StatusMessage)"
@@ -441,8 +482,8 @@ jobs:
           }
           Write-Host "Authenticode Subject: $($sig.SignerCertificate.Subject)"
           Write-Host "Authenticode Algorithm: $($sig.SignerCertificate.SignatureAlgorithm.FriendlyName)"
-          if ($sig.SignerCertificate.Subject -ne "CN=TotalDrop") {
-            throw "Expected Subject 'CN=TotalDrop', got '$($sig.SignerCertificate.Subject)'."
+          if ($sig.SignerCertificate.Subject -ne $expectedSubject) {
+            throw "Expected Subject '$expectedSubject', got '$($sig.SignerCertificate.Subject)'."
           }
           if ($sig.SignerCertificate.SignatureAlgorithm.FriendlyName -notmatch "sha256") {
             throw "Expected SHA-256 signature algorithm, got '$($sig.SignerCertificate.SignatureAlgorithm.FriendlyName)'."
@@ -458,9 +499,26 @@ jobs:
         with:
           name: totaldrop-windows-arm64-test-msix
           path: |
-            dist/TotalDrop_0.1.1.0_arm64.msix
+            dist/TotalDrop_*_arm64.msix
             dist/SHA256SUMS
           if-no-files-found: error
+      - name: Run headless Windows ARM64 .NET 10 E2E unit & M3 integration tests
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
+          Push-Location ui-winui3-fluent2
+          try {
+            $env:TOTALDROP_FFI_DLL_PATH = (Resolve-Path -LiteralPath "..\target\aarch64-pc-windows-msvc\release\totaldrop_windows_ffi.dll").Path
+            Write-Host "Using native FFI DLL: $($env:TOTALDROP_FFI_DLL_PATH)"
+            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release --filter "FullyQualifiedName!~LoopbackRelayTransferTests" --blame-hang-timeout 2m --verbosity normal
+            if ($LASTEXITCODE -ne 0) {
+              throw "TotalDrop.WinUI.Tests (ARM64) failed with exit code $LASTEXITCODE"
+            }
+          }
+          finally {
+            Pop-Location
+          }
 
   deny:
     name: Dependencies (cargo-deny)
@@ -484,7 +542,7 @@ jobs:
         run: ./tools/check-spdx.sh
       - name: reuse lint
         run: >-
-          docker run --rm --volume "$PWD:/data"
+          docker run --rm --volume "$PWD:/data:ro"
           fsfe/reuse:6.2.0@sha256:85462a75c0f8efda09ddd190b92816b70e7662577c8427429e11e1b9f25a992e
           lint
 
@@ -517,11 +575,13 @@ jobs:
           echo "Scanning $range"
           { echo "BASE=$base"; echo "RANGE=$range"; } >>"$GITHUB_ENV"
       - name: No signing keys, key.properties or .gitleaksignore
+        shell: bash
         run: |
+          set -euo pipefail
           found=$(
             { git ls-files -z
               git -c core.quotePath=false log --format= --name-only -z --no-renames --diff-filter=d "$RANGE"
-            } | grep -ziE '(^|/)(key\.properties|\.gitleaksignore)$|\.(jks|keystore|p12|pfx|pepk|snk)$' | tr '\0' '\n' | sort -u
+            } | { grep -ziE '(^|/)(key\.properties|\.gitleaksignore)$|\.(jks|keystore|p12|pfx|pepk|snk|cer|key|pem|pvk)$' || true; } | tr '\0' '\n' | sort -u
           )
           if [ -n "$found" ]; then
             printf '%s\n' "$found"

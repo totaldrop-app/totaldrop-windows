@@ -60,8 +60,15 @@ pub const MAX_SELECTION_ITEMS: usize = 10_000;
 /// single-instance Named Pipe (`4 MiB`).
 pub const MAX_ENVELOPE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Prefix of the session-local Windows Named Pipe (`PIPE_REJECT_REMOTE_CLIENTS`
-/// + `LOCAL\` namespace so remote SMB callers can never open it).
+/// Maximum UTF-8 byte length of plain text accepted in a `ShareTarget`
+/// activation envelope (`1 MiB`, matching [`totaldrop_core::MAX_TEXT`]).
+pub const MAX_SHARE_TARGET_TEXT_BYTES: usize = 1_048_576;
+const _: () = assert!(MAX_SHARE_TARGET_TEXT_BYTES as u64 == totaldrop_core::MAX_TEXT);
+
+/// Prefix of the session-scoped Windows Named Pipe used by the primary WinUI 3
+/// window (`PipeOptions.CurrentUserOnly` DACL) and `IExplorerCommand` COM
+/// client (which verifies the pipe owner SID via `GetSecurityInfo` +
+/// `EqualSid` before transmitting any paths).
 pub const LOCAL_PIPE_PREFIX: &str = r"\\.\pipe\LOCAL\app.totaldrop.TotalDrop.v1.";
 
 /// Reserved DOS / Win32 device stems rejected in every path segment.
@@ -276,6 +283,12 @@ impl WindowsSelectionPath {
         if raw.is_empty() {
             return Err(ActivationError::EmptyPath);
         }
+        // Reject extreme oversized inputs before allocating normalized buffers.
+        if raw.len() > MAX_WINDOWS_PATH_UTF16.saturating_mul(4) {
+            return Err(ActivationError::PathTooLong {
+                utf16_len: raw.encode_utf16().count(),
+            });
+        }
         if raw.chars().any(is_disallowed_control) {
             return Err(ActivationError::ControlCharacter);
         }
@@ -291,15 +304,20 @@ impl WindowsSelectionPath {
             (false, raw.replace('/', r"\"))
         };
 
-        // Parse either `UNC\server\share\…`, `\\server\share\…`, or `X:\…`.
+        // Parse either `UNC\server\share\…` (case-insensitive in Win32 verbatim
+        // mode), `\\server\share\…`, or `X:\…`.
         let (root_kind, extended, display) = if is_verbatim {
-            if let Some(unc_rest) = body.strip_prefix(r"UNC\") {
-                build_unc_paths(unc_rest)?
+            if body
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+            {
+                let unc_rest = body.get(4..).unwrap_or("");
+                build_unc_paths(unc_rest, true)?
             } else {
                 build_drive_paths(&body, true)?
             }
         } else if let Some(unc_rest) = body.strip_prefix(r"\\") {
-            build_unc_paths(unc_rest)?
+            build_unc_paths(unc_rest, false)?
         } else {
             build_drive_paths(&body, false)?
         };
@@ -527,12 +545,22 @@ fn build_drive_paths(
     let rest = chars.as_str();
     let upper_drive = drive_letter.to_ascii_uppercase();
     let mut segments = Vec::new();
-    for part in rest.split('\\') {
-        if part.is_empty() {
-            continue;
+    let normalized_rest = if is_verbatim {
+        rest.strip_suffix('\\').unwrap_or(rest)
+    } else {
+        rest
+    };
+    if !normalized_rest.is_empty() {
+        for part in normalized_rest.split('\\') {
+            if part.is_empty() {
+                if is_verbatim {
+                    return Err(ActivationError::ForbiddenSegmentCharacter('\\'));
+                }
+                continue;
+            }
+            validate_segment(part)?;
+            segments.push(part);
         }
-        validate_segment(part)?;
-        segments.push(part);
     }
 
     let joined = segments.join(r"\");
@@ -545,10 +573,18 @@ fn build_drive_paths(
     Ok((WindowsRootKind::Drive, extended, display))
 }
 
-fn build_unc_paths(unc_rest: &str) -> Result<(WindowsRootKind, String, String), ActivationError> {
+fn build_unc_paths(
+    unc_rest: &str,
+    is_verbatim: bool,
+) -> Result<(WindowsRootKind, String, String), ActivationError> {
     // `unc_rest` must start with `<server>\<share>` (neither empty, nor `.` or
     // `?` which would alias the local device namespace `\\.\` / `\\?\`).
-    let mut parts = unc_rest.split('\\');
+    let normalized_unc = if is_verbatim {
+        unc_rest.strip_suffix('\\').unwrap_or(unc_rest)
+    } else {
+        unc_rest
+    };
+    let mut parts = normalized_unc.split('\\');
     let Some(server) = parts.next() else {
         return Err(ActivationError::NotAbsoluteWindowsPath);
     };
@@ -567,6 +603,9 @@ fn build_unc_paths(unc_rest: &str) -> Result<(WindowsRootKind, String, String), 
     let mut segments = Vec::new();
     for part in parts {
         if part.is_empty() {
+            if is_verbatim {
+                return Err(ActivationError::ForbiddenSegmentCharacter('\\'));
+            }
             continue;
         }
         validate_segment(part)?;
@@ -583,8 +622,65 @@ fn build_unc_paths(unc_rest: &str) -> Result<(WindowsRootKind, String, String), 
     Ok((WindowsRootKind::Unc, extended, display))
 }
 
+const TOO_MANY_ITEMS_DESER_SENTINEL: &str = "__totaldrop_too_many_selection_items__";
+
+/// Streaming bounded sequence deserializer for [`WindowsSelectionPath`] lists.
+///
+/// Aborts immediately upon seeing item `MAX_SELECTION_ITEMS + 1` without
+/// parsing or allocating the remaining array elements so a `< 4 MiB` Named
+/// Pipe IPC frame containing hundreds of thousands of short paths cannot stall
+/// the router.
+fn deserialize_bounded_paths<'de, D>(deserializer: D) -> Result<Vec<WindowsSelectionPath>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct BoundedPathsVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for BoundedPathsVisitor {
+        type Value = Vec<WindowsSelectionPath>;
+
+        fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            write!(
+                formatter,
+                "a sequence of at most {MAX_SELECTION_ITEMS} Windows paths"
+            )
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let initial_cap = seq.size_hint().unwrap_or(0).min(MAX_SELECTION_ITEMS);
+            let mut paths = Vec::with_capacity(initial_cap);
+            while paths.len() < MAX_SELECTION_ITEMS {
+                let Some(item) = seq.next_element::<WindowsSelectionPath>()? else {
+                    return Ok(paths);
+                };
+                paths.push(item);
+            }
+            if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::custom(TOO_MANY_ITEMS_DESER_SENTINEL));
+            }
+            Ok(paths)
+        }
+    }
+
+    deserializer.deserialize_seq(BoundedPathsVisitor)
+}
+
+struct BoundedPaths(Vec<WindowsSelectionPath>);
+
+impl<'de> Deserialize<'de> for BoundedPaths {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserialize_bounded_paths(deserializer).map(Self)
+    }
+}
+
 /// Payload carried inside an [`ActivationEnvelope`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ActivationPayload {
     /// Files and/or folders invoked from Windows 11 File Explorer's right-click
@@ -614,6 +710,100 @@ pub enum ActivationPayload {
         /// Target WinUI 3 page.
         screen: ScreenTarget,
     },
+}
+
+impl<'de> Deserialize<'de> for ActivationPayload {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const VARIANTS: &[&str] = &[
+            "explorer_send",
+            "protocol_uri",
+            "share_target",
+            "open_screen",
+        ];
+
+        struct PayloadVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for PayloadVisitor {
+            type Value = ActivationPayload;
+
+            fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                formatter.write_str("an ActivationPayload object tagged with 'kind'")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut kind: Option<String> = None;
+                let mut paths: Option<Vec<WindowsSelectionPath>> = None;
+                let mut code: Option<ValidatedCode> = None;
+                let mut text: Option<Option<String>> = None;
+                let mut screen: Option<ScreenTarget> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "kind" => {
+                            if kind.is_some() {
+                                return Err(serde::de::Error::duplicate_field("kind"));
+                            }
+                            kind = Some(map.next_value()?);
+                        }
+                        "paths" => {
+                            if paths.is_some() {
+                                return Err(serde::de::Error::duplicate_field("paths"));
+                            }
+                            let bounded: BoundedPaths = map.next_value()?;
+                            paths = Some(bounded.0);
+                        }
+                        "code" => {
+                            if code.is_some() {
+                                return Err(serde::de::Error::duplicate_field("code"));
+                            }
+                            code = Some(map.next_value()?);
+                        }
+                        "text" => {
+                            if text.is_some() {
+                                return Err(serde::de::Error::duplicate_field("text"));
+                            }
+                            text = Some(map.next_value()?);
+                        }
+                        "screen" => {
+                            if screen.is_some() {
+                                return Err(serde::de::Error::duplicate_field("screen"));
+                            }
+                            screen = Some(map.next_value()?);
+                        }
+                        _ => {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                let kind = kind.ok_or_else(|| serde::de::Error::missing_field("kind"))?;
+                match kind.as_str() {
+                    "explorer_send" => Ok(ActivationPayload::ExplorerSend {
+                        paths: paths.ok_or_else(|| serde::de::Error::missing_field("paths"))?,
+                    }),
+                    "protocol_uri" => Ok(ActivationPayload::ProtocolUri {
+                        code: code.ok_or_else(|| serde::de::Error::missing_field("code"))?,
+                    }),
+                    "share_target" => Ok(ActivationPayload::ShareTarget {
+                        paths: paths.ok_or_else(|| serde::de::Error::missing_field("paths"))?,
+                        text: text.flatten(),
+                    }),
+                    "open_screen" => Ok(ActivationPayload::OpenScreen {
+                        screen: screen.ok_or_else(|| serde::de::Error::missing_field("screen"))?,
+                    }),
+                    other => Err(serde::de::Error::unknown_variant(other, VARIANTS)),
+                }
+            }
+        }
+
+        deserializer.deserialize_map(PayloadVisitor)
+    }
 }
 
 /// Versioned activation envelope exchanged between `totaldrop_explorer_ext.dll`
@@ -649,10 +839,10 @@ impl ActivationEnvelope {
     {
         let mut seen = HashSet::new();
         let mut paths = Vec::new();
-        for raw in raw_paths {
-            if paths.len() >= MAX_SELECTION_ITEMS {
+        for (idx, raw) in raw_paths.into_iter().enumerate() {
+            if idx >= MAX_SELECTION_ITEMS {
                 return Err(ActivationError::TooManyItems {
-                    count: paths.len().saturating_add(1),
+                    count: idx.saturating_add(1),
                 });
             }
             let validated = WindowsSelectionPath::parse(raw.as_ref())?;
@@ -700,12 +890,17 @@ impl ActivationEnvelope {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
+        if let Some(ref t) = text
+            && t.len() > MAX_SHARE_TARGET_TEXT_BYTES
+        {
+            return Err(ActivationError::EnvelopeTooLarge { byte_len: t.len() });
+        }
         let mut seen = HashSet::new();
         let mut paths = Vec::new();
-        for raw in raw_paths {
-            if paths.len() >= MAX_SELECTION_ITEMS {
+        for (idx, raw) in raw_paths.into_iter().enumerate() {
+            if idx >= MAX_SELECTION_ITEMS {
                 return Err(ActivationError::TooManyItems {
-                    count: paths.len().saturating_add(1),
+                    count: idx.saturating_add(1),
                 });
             }
             let validated = WindowsSelectionPath::parse(raw.as_ref())?;
@@ -750,8 +945,9 @@ impl ActivationEnvelope {
 
     /// Parses and validates an [`ActivationEnvelope`] from UTF-8 JSON bytes.
     ///
-    /// Re-runs schema version, item count, and path/URI invariants so an
-    /// untrusted same-session caller cannot bypass constructor checks.
+    /// Re-runs schema version, item count, case-insensitive path deduplication,
+    /// text byte limit, and path/URI invariants so an untrusted same-session
+    /// caller cannot bypass constructor checks.
     ///
     /// # Errors
     ///
@@ -763,9 +959,17 @@ impl ActivationEnvelope {
                 byte_len: bytes.len(),
             });
         }
-        let envelope: Self = serde_json::from_slice(bytes)
-            .map_err(|e| ActivationError::InvalidJson(e.to_string()))?;
-        envelope.validate_invariants()?;
+        let mut envelope: Self = serde_json::from_slice(bytes).map_err(|e| {
+            let msg = e.to_string();
+            if msg.starts_with(TOO_MANY_ITEMS_DESER_SENTINEL) {
+                ActivationError::TooManyItems {
+                    count: MAX_SELECTION_ITEMS.saturating_add(1),
+                }
+            } else {
+                ActivationError::InvalidJson(msg)
+            }
+        })?;
+        envelope.validate_and_normalize_invariants()?;
         Ok(envelope)
     }
 
@@ -793,9 +997,9 @@ impl ActivationEnvelope {
     ///
     /// # Errors
     ///
-    /// Returns [`ActivationError`] if the frame header is truncated, exceeds
-    /// [`MAX_ENVELOPE_BYTES`], does not match the payload length, or contains
-    /// invalid envelope data.
+    /// Returns [`ActivationError`] if the frame header is truncated, zero-length,
+    /// exceeds [`MAX_ENVELOPE_BYTES`], does not match the payload length, or
+    /// contains invalid envelope data.
     pub fn decode_ipc_frame(frame: &[u8]) -> Result<Self, ActivationError> {
         let Some((header, payload)) = frame.split_at_checked(4) else {
             return Err(ActivationError::MalformedIpcFrame);
@@ -804,6 +1008,9 @@ impl ActivationEnvelope {
         header_bytes.copy_from_slice(header);
         let declared_len = usize::try_from(u32::from_le_bytes(header_bytes))
             .map_err(|_| ActivationError::MalformedIpcFrame)?;
+        if declared_len == 0 {
+            return Err(ActivationError::MalformedIpcFrame);
+        }
         if declared_len > MAX_ENVELOPE_BYTES {
             return Err(ActivationError::EnvelopeTooLarge {
                 byte_len: declared_len,
@@ -815,11 +1022,11 @@ impl ActivationEnvelope {
         Self::from_json_bytes(payload)
     }
 
-    fn validate_invariants(&self) -> Result<(), ActivationError> {
+    fn validate_and_normalize_invariants(&mut self) -> Result<(), ActivationError> {
         if self.version != ENVELOPE_SCHEMA_VERSION {
             return Err(ActivationError::UnsupportedSchemaVersion(self.version));
         }
-        match &self.payload {
+        match &mut self.payload {
             ActivationPayload::ExplorerSend { paths } => {
                 if paths.is_empty() {
                     return Err(ActivationError::EmptyExplorerSelection);
@@ -827,6 +1034,8 @@ impl ActivationEnvelope {
                 if paths.len() > MAX_SELECTION_ITEMS {
                     return Err(ActivationError::TooManyItems { count: paths.len() });
                 }
+                let mut seen = HashSet::with_capacity(paths.len());
+                paths.retain(|p| seen.insert(p.deduplication_key()));
             }
             ActivationPayload::ProtocolUri { code } => {
                 // Re-verify all derived ValidatedCode fields through totaldrop-proto so
@@ -839,10 +1048,17 @@ impl ActivationEnvelope {
                     ));
                 }
             }
-            ActivationPayload::ShareTarget { paths, .. } => {
+            ActivationPayload::ShareTarget { paths, text } => {
                 if paths.len() > MAX_SELECTION_ITEMS {
                     return Err(ActivationError::TooManyItems { count: paths.len() });
                 }
+                if let Some(t) = text
+                    && t.len() > MAX_SHARE_TARGET_TEXT_BYTES
+                {
+                    return Err(ActivationError::EnvelopeTooLarge { byte_len: t.len() });
+                }
+                let mut seen = HashSet::with_capacity(paths.len());
+                paths.retain(|p| seen.insert(p.deduplication_key()));
             }
             ActivationPayload::OpenScreen { .. } => {}
         }
@@ -1122,9 +1338,7 @@ where
     }
 
     if let [single] = raw_items.as_slice()
-        && (single.starts_with("totaldrop:")
-            || single.starts_with("https://")
-            || single.starts_with("http://"))
+        && crate::uri::looks_like_activation_uri(single)
     {
         return ActivationEnvelope::protocol_uri(single, None).map(Some);
     }
@@ -1138,4 +1352,126 @@ where
     }
 
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn tier5_duplicate_paths_cannot_bypass_max_selection_items_cap() {
+        let exact_dups = vec![r"C:\dup\file.txt"; MAX_SELECTION_ITEMS];
+        let ok_exp = ActivationEnvelope::explorer_send(&exact_dups, Some(1));
+        assert!(ok_exp.is_ok(), "10,000 duplicate paths must succeed");
+        let ok_share = ActivationEnvelope::share_target(&exact_dups, None, Some(1));
+        assert!(
+            ok_share.is_ok(),
+            "10,000 duplicate share paths must succeed"
+        );
+
+        let over_dups = vec![r"C:\dup\file.txt"; MAX_SELECTION_ITEMS.saturating_add(1)];
+        assert_eq!(
+            ActivationEnvelope::explorer_send(&over_dups, Some(1)),
+            Err(ActivationError::TooManyItems {
+                count: MAX_SELECTION_ITEMS.saturating_add(1),
+            })
+        );
+        assert_eq!(
+            ActivationEnvelope::share_target(&over_dups, None, Some(1)),
+            Err(ActivationError::TooManyItems {
+                count: MAX_SELECTION_ITEMS.saturating_add(1),
+            })
+        );
+    }
+
+    #[test]
+    fn tier5_from_json_bytes_aborts_bounded_on_400k_path_ipc_frame() {
+        // Construct a valid < 4 MiB JSON envelope containing 400,000 short paths.
+        let count = 400_000usize;
+        let mut body = String::with_capacity(count * 8 + 128);
+        body.push_str(
+            r#"{"version":1,"initiator_pid":7,"payload":{"kind":"explorer_send","paths":["#,
+        );
+        for idx in 0..count {
+            if idx > 0 {
+                body.push(',');
+            }
+            body.push_str(r#""C:\\a""#);
+        }
+        body.push_str("]}}");
+        assert!(
+            body.len() < MAX_ENVELOPE_BYTES,
+            "fixture must remain under 4 MiB wire frame ceiling"
+        );
+
+        let started = Instant::now();
+        let err = ActivationEnvelope::from_json_bytes(body.as_bytes());
+        let elapsed = started.elapsed();
+        assert_eq!(
+            err,
+            Err(ActivationError::TooManyItems {
+                count: MAX_SELECTION_ITEMS.saturating_add(1),
+            })
+        );
+        assert!(
+            elapsed.as_secs() < 1,
+            "bounded deserializer must abort at item 10,001 well under 1s (took {elapsed:?})"
+        );
+
+        // Also verify paths appearing BEFORE `kind` in ShareTarget aborts bounded.
+        let mut share_first = String::with_capacity(count * 8 + 128);
+        share_first.push_str(r#"{"version":1,"initiator_pid":null,"payload":{"paths":["#);
+        for idx in 0..count {
+            if idx > 0 {
+                share_first.push(',');
+            }
+            share_first.push_str(r#""C:\\a""#);
+        }
+        share_first.push_str(r#"],"kind":"share_target","text":null}}"#);
+        assert_eq!(
+            ActivationEnvelope::from_json_bytes(share_first.as_bytes()),
+            Err(ActivationError::TooManyItems {
+                count: MAX_SELECTION_ITEMS.saturating_add(1),
+            })
+        );
+
+        // Sentinel text placed in `kind` must NOT spoof TooManyItems.
+        let spoof = format!(
+            r#"{{"version":1,"initiator_pid":null,"payload":{{"kind":"{TOO_MANY_ITEMS_DESER_SENTINEL}"}}}}"#
+        );
+        assert!(matches!(
+            ActivationEnvelope::from_json_bytes(spoof.as_bytes()),
+            Err(ActivationError::InvalidJson(_))
+        ));
+    }
+
+    #[test]
+    fn tier5_parse_launch_args_handles_uppercase_and_bidi_wrapped_uris()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for raw in [
+            "TOTALDROP://r/7-harbor-rocket",
+            "HTTP://TOTALDROP.APP/r#7-harbor-rocket",
+            "HTTPS://TOTALDROP.APP/r#7-harbor-rocket",
+            "\u{2068}totaldrop://r/7-harbor-rocket\u{2069}",
+            "\u{2068}TOTALDROP://r/7-harbor-rocket\u{2069}",
+        ] {
+            let env = parse_launch_args([raw])?;
+            match env {
+                Some(ActivationEnvelope {
+                    payload: ActivationPayload::ProtocolUri { code },
+                    ..
+                }) => {
+                    assert_eq!(code.display_english, "7-harbor-rocket");
+                }
+                other => {
+                    return Err(
+                        format!("unexpected parse_launch_args({raw:?}) => {other:?}").into(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }
