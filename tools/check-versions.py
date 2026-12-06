@@ -428,6 +428,7 @@ def check_ffi_and_csproj(repo_root: Path, errors: list[str]) -> None:
 def _check_manifest_extensions(rel: str, root: ET.Element, errors: list[str]) -> None:
     appx_ns = "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}"
     uap_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10}"
+    uap5_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10/5}"
     com_ns = "{http://schemas.microsoft.com/appx/manifest/com/windows10}"
     desktop_ns = "{http://schemas.microsoft.com/appx/manifest/desktop/windows10}"
     desktop2_ns = "{http://schemas.microsoft.com/appx/manifest/desktop/windows10/2}"
@@ -474,6 +475,7 @@ def _check_manifest_extensions(rel: str, root: ET.Element, errors: list[str]) ->
         app_ext = app_exts[0]
         allowed_app_ext_tags = {
             f"{uap_ns}Extension",
+            f"{uap5_ns}Extension",
             f"{com_ns}Extension",
             f"{desktop4_ns}Extension",
             f"{desktop_ns}Extension",
@@ -750,6 +752,62 @@ def _check_manifest_extensions(rel: str, root: ET.Element, errors: list[str]) ->
                 f"{rel}: contains unexpected desktop:* elements (expected 2 total, found {len(doc_d_all)})"
             )
 
+        # 4b. uap5:Extension (windows.appExecutionAlias): exact 1 AppExecutionAlias -> totaldrop.exe.
+        doc_uap5_exts = root.findall(f".//{uap5_ns}Extension")
+        app_uap5_exts = app_ext.findall(f"{uap5_ns}Extension")
+        if len(doc_uap5_exts) != 1 or len(app_uap5_exts) != 1:
+            errors.append(
+                f"{rel}: must declare exactly 1 <uap5:Extension> directly under "
+                f"Applications/Application/Extensions (doc={len(doc_uap5_exts)}, app={len(app_uap5_exts)})"
+            )
+        else:
+            uap5_ext = app_uap5_exts[0]
+            expect_eq(
+                errors,
+                f"{rel} <uap5:Extension> Category",
+                uap5_ext.attrib.get("Category"),
+                "windows.appExecutionAlias",
+            )
+            expect_eq(
+                errors,
+                f"{rel} <uap5:Extension> Executable",
+                uap5_ext.attrib.get("Executable"),
+                "totaldrop-winui.exe",
+            )
+            expect_eq(
+                errors,
+                f"{rel} <uap5:Extension> EntryPoint",
+                uap5_ext.attrib.get("EntryPoint"),
+                "Windows.FullTrustApplication",
+            )
+            doc_aliases = root.findall(f".//{uap5_ns}AppExecutionAlias")
+            child_aliases = uap5_ext.findall(f"{uap5_ns}AppExecutionAlias")
+            if len(doc_aliases) != 1 or len(child_aliases) != 1 or len(list(uap5_ext)) != 1:
+                errors.append(
+                    f"{rel}: <uap5:Extension> must contain exactly 1 <uap5:AppExecutionAlias> as its sole child "
+                    f"(doc={len(doc_aliases)}, direct={len(child_aliases)}, children={len(list(uap5_ext))})"
+                )
+            else:
+                alias_container = child_aliases[0]
+                exec_aliases = alias_container.findall(f"{uap5_ns}ExecutionAlias")
+                if len(list(alias_container)) != 1 or len(exec_aliases) != 1:
+                    errors.append(
+                        f"{rel}: <uap5:AppExecutionAlias> must contain exactly 1 <uap5:ExecutionAlias> "
+                        f"(children={len(list(alias_container))}, aliases={len(exec_aliases)})"
+                    )
+                else:
+                    expect_eq(
+                        errors,
+                        f"{rel} <uap5:ExecutionAlias> Alias",
+                        exec_aliases[0].attrib.get("Alias"),
+                        "totaldrop.exe",
+                    )
+        doc_uap5_all = [el for el in root.iter() if el.tag.startswith(uap5_ns)]
+        if len(doc_uap5_all) != 3:
+            errors.append(
+                f"{rel}: contains unexpected uap5:* elements (expected 3 total, found {len(doc_uap5_all)})"
+            )
+
     # 5. Package-level desktop2:Extension (windows.firewallRules): exact 1 FirewallRules + 1 scoped Rule.
     if len(pkg_exts) == 1:
         pkg_ext = pkg_exts[0]
@@ -827,6 +885,103 @@ def _check_manifest_extensions(rel: str, root: ET.Element, errors: list[str]) ->
                 f'{rel}: must declare exactly 1 <rescap:Capability Name="runFullTrust" /> '
                 "under Package/Capabilities"
             )
+
+    check_manifest_attribute_hardening(rel, root, errors, load_resw_keys(REPO_ROOT))
+
+
+MS_RESOURCE_RE = re.compile(r"^ms-resource:Resources/([A-Za-z][A-Za-z0-9_]{0,127})$")
+UAP10_NS_URI = "http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+SHARE_TARGET_DISPLAY_NAME = "ms-resource:Resources/desktopSendWith"
+
+
+def check_manifest_attribute_hardening(
+    rel: str,
+    root: ET.Element,
+    errors: list[str],
+    known_resource_keys: frozenset[str] | set[str] | tuple[str, ...],
+) -> None:
+    """Exact attribute allowlists, IgnorableNamespaces, and ms-resource key existence (BUG-07/BUG-12)."""
+    uap_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10}"
+    uap5_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10/5}"
+    uap10_ns = "{" + UAP10_NS_URI + "}"
+    com_ns = "{http://schemas.microsoft.com/appx/manifest/com/windows10}"
+    desktop2_ns = "{http://schemas.microsoft.com/appx/manifest/desktop/windows10/2}"
+    desktop5_ns = "{http://schemas.microsoft.com/appx/manifest/desktop/windows10/5}"
+
+    ignorable = set((root.attrib.get("IgnorableNamespaces") or "").split())
+    for prefix in ("uap5", "uap10"):
+        if prefix not in ignorable:
+            errors.append(f"{rel}: <Package IgnorableNamespaces> must include {prefix!r}")
+
+    def expect_attrs(element: ET.Element, label: str, allowed: set[str]) -> None:
+        actual = set(element.attrib.keys())
+        if actual != allowed:
+            errors.append(
+                f"{rel}: {label} attributes must be exactly {sorted(allowed)!r}, got {sorted(actual)!r}"
+            )
+
+    for element in root.iter(f"{uap5_ns}Extension"):
+        expect_attrs(element, "<uap5:Extension>", {"Category", "Executable", "EntryPoint"})
+    for element in root.iter(f"{uap5_ns}AppExecutionAlias"):
+        expect_attrs(element, "<uap5:AppExecutionAlias>", set())
+    for element in root.iter(f"{uap5_ns}ExecutionAlias"):
+        expect_attrs(element, "<uap5:ExecutionAlias>", {"Alias"})
+        if len(list(element)) != 0:
+            errors.append(f"{rel}: <uap5:ExecutionAlias> must not contain child elements")
+
+    for server_tag, allowed in (
+        (f"{com_ns}ExeServer", {"Id", "DisplayName"}),
+        (f"{com_ns}SurrogateServer", {"Id", "Path", "ThreadingModel"}),
+    ):
+        for server in root.iter(server_tag):
+            for cls in server.findall(f"{com_ns}Class"):
+                expect_attrs(cls, f"<com:Class> under <{server_tag.split('}')[1]}>", allowed)
+    for element in root.iter(f"{desktop5_ns}Verb"):
+        expect_attrs(element, "<desktop5:Verb>", {"Id", "Clsid"})
+    for element in root.iter(f"{desktop2_ns}Rule"):
+        expect_attrs(element, "<desktop2:Rule>", {"Direction", "IPProtocol", "Profile"})
+
+    share_targets = list(root.iter(f"{uap_ns}ShareTarget"))
+    if len(share_targets) != 1:
+        errors.append(f"{rel}: must declare exactly 1 <uap:ShareTarget>, found {len(share_targets)}")
+    for share_target in share_targets:
+        expect_attrs(share_target, "<uap:ShareTarget>", {f"{uap10_ns}DisplayName"})
+        display_name = share_target.attrib.get(f"{uap10_ns}DisplayName")
+        if display_name != SHARE_TARGET_DISPLAY_NAME:
+            errors.append(
+                f"{rel}: <uap:ShareTarget uap10:DisplayName> must be {SHARE_TARGET_DISPLAY_NAME!r}, "
+                f"got {display_name!r}"
+            )
+
+    uap10_elements = [el.tag for el in root.iter() if isinstance(el.tag, str) and el.tag.startswith(uap10_ns)]
+    if uap10_elements:
+        errors.append(f"{rel}: contains unexpected uap10:* elements {uap10_elements!r}")
+
+    known = set(known_resource_keys)
+    for element in root.iter():
+        values = list(element.attrib.values())
+        if element.text:
+            values.append(element.text.strip())
+        for value in values:
+            if "ms-resource:" not in value:
+                continue
+            match = MS_RESOURCE_RE.fullmatch(value)
+            if match is None:
+                errors.append(f"{rel}: malformed ms-resource reference {value!r}")
+            elif match.group(1) not in known:
+                errors.append(f"{rel}: ms-resource key {match.group(1)!r} has no matching resource string")
+
+
+def load_resw_keys(repo_root: Path) -> frozenset[str]:
+    """Return every <data name="..."> key from the English source Resources.resw."""
+    resw = repo_root / "ui-winui3-fluent2" / "Strings" / "en" / "Resources.resw"
+    try:
+        tree = ET.parse(resw)
+    except (OSError, ET.ParseError):
+        return frozenset()
+    return frozenset(
+        name for name in (data.attrib.get("name") for data in tree.getroot().iter("data")) if name
+    )
 
 
 def check_cross_arch_identity_parity(

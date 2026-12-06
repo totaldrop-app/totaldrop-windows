@@ -1921,6 +1921,7 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
     """Validate Explorer COM, FileExplorerContextMenus, Toast Activation, runFullTrust, and scoped FirewallRules."""
     appx_ns = APPX_NS
     uap_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10}"
+    uap5_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10/5}"
     com_ns = "{http://schemas.microsoft.com/appx/manifest/com/windows10}"
     desktop_ns = "{http://schemas.microsoft.com/appx/manifest/desktop/windows10}"
     desktop2_ns = "{http://schemas.microsoft.com/appx/manifest/desktop/windows10/2}"
@@ -2058,6 +2059,7 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
 
     allowed_app_ext_tags = {
         f"{uap_ns}Extension",
+        f"{uap5_ns}Extension",
         f"{com_ns}Extension",
         f"{desktop4_ns}Extension",
         f"{desktop_ns}Extension",
@@ -2297,6 +2299,52 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
             f"AppxManifest.xml contains unexpected desktop:* elements (expected 2 total, found {len(doc_d_all)})"
         )
 
+    # 4b. uap5:Extension (windows.appExecutionAlias): exact 1 AppExecutionAlias -> totaldrop.exe.
+    doc_uap5_exts = manifest_root.findall(f".//{uap5_ns}Extension")
+    app_uap5_exts = app_ext.findall(f"{uap5_ns}Extension")
+    if len(doc_uap5_exts) != 1 or len(app_uap5_exts) != 1:
+        raise ValueError(
+            "AppxManifest.xml must declare exactly 1 <uap5:Extension> directly under "
+            f"Applications/Application/Extensions (doc={len(doc_uap5_exts)}, app={len(app_uap5_exts)})"
+        )
+    uap5_ext = app_uap5_exts[0]
+    if uap5_ext.attrib.get("Category") != "windows.appExecutionAlias":
+        raise ValueError(
+            "<uap5:Extension> Category must be 'windows.appExecutionAlias', "
+            f"got {uap5_ext.attrib.get('Category')!r}"
+        )
+    if uap5_ext.attrib.get("Executable") != "totaldrop-winui.exe":
+        raise ValueError(
+            f"<uap5:Extension> Executable mismatch: {uap5_ext.attrib.get('Executable')!r}"
+        )
+    if uap5_ext.attrib.get("EntryPoint") != "Windows.FullTrustApplication":
+        raise ValueError(
+            f"<uap5:Extension> EntryPoint mismatch: {uap5_ext.attrib.get('EntryPoint')!r}"
+        )
+    doc_aliases = manifest_root.findall(f".//{uap5_ns}AppExecutionAlias")
+    child_aliases = uap5_ext.findall(f"{uap5_ns}AppExecutionAlias")
+    if len(doc_aliases) != 1 or len(child_aliases) != 1 or len(list(uap5_ext)) != 1:
+        raise ValueError(
+            "AppxManifest.xml <uap5:Extension> must contain exactly 1 <uap5:AppExecutionAlias> as its sole child "
+            f"(doc={len(doc_aliases)}, direct={len(child_aliases)}, children={len(list(uap5_ext))})"
+        )
+    alias_container = child_aliases[0]
+    exec_aliases = alias_container.findall(f"{uap5_ns}ExecutionAlias")
+    if len(list(alias_container)) != 1 or len(exec_aliases) != 1:
+        raise ValueError(
+            "AppxManifest.xml <uap5:AppExecutionAlias> must contain exactly 1 <uap5:ExecutionAlias> "
+            f"(children={len(list(alias_container))}, aliases={len(exec_aliases)})"
+        )
+    if exec_aliases[0].attrib.get("Alias") != "totaldrop.exe":
+        raise ValueError(
+            f"<uap5:ExecutionAlias> Alias mismatch: {exec_aliases[0].attrib.get('Alias')!r}"
+        )
+    doc_uap5_all = [el for el in manifest_root.iter() if el.tag.startswith(uap5_ns)]
+    if len(doc_uap5_all) != 3:
+        raise ValueError(
+            f"AppxManifest.xml contains unexpected uap5:* elements (expected 3 total, found {len(doc_uap5_all)})"
+        )
+
     # 5. Package-level desktop2:Extension (windows.firewallRules): exact 1 FirewallRules + 1 scoped Rule.
     doc_d2_exts = manifest_root.findall(f".//{desktop2_ns}Extension")
     pkg_d2_exts = pkg_ext.findall(f"{desktop2_ns}Extension")
@@ -2367,12 +2415,107 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
             "under Package/Capabilities"
         )
 
+    # 7. Exact attribute allowlists, IgnorableNamespaces, and ms-resource keys (BUG-07/BUG-12).
+    hardening_errors: list[str] = []
+    check_manifest_attribute_hardening(
+        "AppxManifest.xml",
+        manifest_root,
+        hardening_errors,
+        REQUIRED_PRI_RESOURCE_KEYS,
+    )
+    if hardening_errors:
+        raise ValueError("; ".join(hardening_errors))
+
+
+MS_RESOURCE_RE = re.compile(r"^ms-resource:Resources/([A-Za-z][A-Za-z0-9_]{0,127})$")
+UAP10_NS_URI = "http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+SHARE_TARGET_DISPLAY_NAME = "ms-resource:Resources/desktopSendWith"
+
+
+def check_manifest_attribute_hardening(
+    rel: str,
+    root: ET.Element,
+    errors: list[str],
+    known_resource_keys: frozenset[str] | set[str] | tuple[str, ...],
+) -> None:
+    """Exact attribute allowlists, IgnorableNamespaces, and ms-resource key existence (BUG-07/BUG-12)."""
+    uap_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10}"
+    uap5_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10/5}"
+    uap10_ns = "{" + UAP10_NS_URI + "}"
+    com_ns = "{http://schemas.microsoft.com/appx/manifest/com/windows10}"
+    desktop2_ns = "{http://schemas.microsoft.com/appx/manifest/desktop/windows10/2}"
+    desktop5_ns = "{http://schemas.microsoft.com/appx/manifest/desktop/windows10/5}"
+
+    ignorable = set((root.attrib.get("IgnorableNamespaces") or "").split())
+    for prefix in ("uap5", "uap10"):
+        if prefix not in ignorable:
+            errors.append(f"{rel}: <Package IgnorableNamespaces> must include {prefix!r}")
+
+    def expect_attrs(element: ET.Element, label: str, allowed: set[str]) -> None:
+        actual = set(element.attrib.keys())
+        if actual != allowed:
+            errors.append(
+                f"{rel}: {label} attributes must be exactly {sorted(allowed)!r}, got {sorted(actual)!r}"
+            )
+
+    for element in root.iter(f"{uap5_ns}Extension"):
+        expect_attrs(element, "<uap5:Extension>", {"Category", "Executable", "EntryPoint"})
+    for element in root.iter(f"{uap5_ns}AppExecutionAlias"):
+        expect_attrs(element, "<uap5:AppExecutionAlias>", set())
+    for element in root.iter(f"{uap5_ns}ExecutionAlias"):
+        expect_attrs(element, "<uap5:ExecutionAlias>", {"Alias"})
+        if len(list(element)) != 0:
+            errors.append(f"{rel}: <uap5:ExecutionAlias> must not contain child elements")
+
+    for server_tag, allowed in (
+        (f"{com_ns}ExeServer", {"Id", "DisplayName"}),
+        (f"{com_ns}SurrogateServer", {"Id", "Path", "ThreadingModel"}),
+    ):
+        for server in root.iter(server_tag):
+            for cls in server.findall(f"{com_ns}Class"):
+                expect_attrs(cls, f"<com:Class> under <{server_tag.split('}')[1]}>", allowed)
+    for element in root.iter(f"{desktop5_ns}Verb"):
+        expect_attrs(element, "<desktop5:Verb>", {"Id", "Clsid"})
+    for element in root.iter(f"{desktop2_ns}Rule"):
+        expect_attrs(element, "<desktop2:Rule>", {"Direction", "IPProtocol", "Profile"})
+
+    share_targets = list(root.iter(f"{uap_ns}ShareTarget"))
+    if len(share_targets) != 1:
+        errors.append(f"{rel}: must declare exactly 1 <uap:ShareTarget>, found {len(share_targets)}")
+    for share_target in share_targets:
+        expect_attrs(share_target, "<uap:ShareTarget>", {f"{uap10_ns}DisplayName"})
+        display_name = share_target.attrib.get(f"{uap10_ns}DisplayName")
+        if display_name != SHARE_TARGET_DISPLAY_NAME:
+            errors.append(
+                f"{rel}: <uap:ShareTarget uap10:DisplayName> must be {SHARE_TARGET_DISPLAY_NAME!r}, "
+                f"got {display_name!r}"
+            )
+
+    uap10_elements = [el.tag for el in root.iter() if isinstance(el.tag, str) and el.tag.startswith(uap10_ns)]
+    if uap10_elements:
+        errors.append(f"{rel}: contains unexpected uap10:* elements {uap10_elements!r}")
+
+    known = set(known_resource_keys)
+    for element in root.iter():
+        values = list(element.attrib.values())
+        if element.text:
+            values.append(element.text.strip())
+        for value in values:
+            if "ms-resource:" not in value:
+                continue
+            match = MS_RESOURCE_RE.fullmatch(value)
+            if match is None:
+                errors.append(f"{rel}: malformed ms-resource reference {value!r}")
+            elif match.group(1) not in known:
+                errors.append(f"{rel}: ms-resource key {match.group(1)!r} has no matching resource string")
+
 
 REQUIRED_PRI_RESOURCE_KEYS: tuple[str, ...] = (
     "appTagline",
     "sendTitle",
     "receiveTitle",
     "desktopSendWith",
+    "desktopComment",
     "keepAwakeReason",
 )
 REQUIRED_PRI_TARGET_SIZES: tuple[str, ...] = ("16", "24", "32", "48", "256")
@@ -6715,9 +6858,70 @@ def run_self_test_bundle() -> int:
             "unexpected AppxSignature.p7x",
         )
 
+        # Case 42a-42h: manifest attribute allowlists, IgnorableNamespaces, ShareTarget
+        # uap10:DisplayName, and ms-resource key existence (BUG-07/BUG-12).
+        verify_manifest_extensions(ET.fromstring(x64_tpl))
+        verify_manifest_extensions(ET.fromstring(arm64_tpl))
+        manifest_mutations: tuple[tuple[str, str, str, str], ...] = (
+            (
+                "case-42a-ignorable-missing-uap10",
+                "uap5 uap10 ",
+                "uap5 ",
+                "IgnorableNamespaces",
+            ),
+            (
+                "case-42b-execution-alias-child",
+                '<uap5:ExecutionAlias Alias="totaldrop.exe" />',
+                '<uap5:ExecutionAlias Alias="totaldrop.exe"><Evil /></uap5:ExecutionAlias>',
+                "must not contain child elements",
+            ),
+            (
+                "case-42c-execution-alias-extra-attribute",
+                'Alias="totaldrop.exe"',
+                'Alias="totaldrop.exe" uap10:Parameters="evil"',
+                "<uap5:ExecutionAlias> attributes",
+            ),
+            (
+                "case-42d-verb-extra-attribute",
+                'Id="TotalDropSendFiles"',
+                'Id="TotalDropSendFiles" EvilAttr="1"',
+                "<desktop5:Verb> attributes",
+            ),
+            (
+                "case-42e-firewall-rule-extra-attribute",
+                'Profile="private"',
+                'Profile="private" EvilAttr="1"',
+                "<desktop2:Rule> attributes",
+            ),
+            (
+                "case-42f-share-target-legacy-description",
+                'uap10:DisplayName="ms-resource:Resources/desktopSendWith"',
+                'Description="ms-resource:Resources/desktopSendWith"',
+                "<uap:ShareTarget>",
+            ),
+            (
+                "case-42g-unknown-ms-resource-key",
+                "ms-resource:Resources/desktopComment",
+                "ms-resource:Resources/doesNotExist",
+                "ms-resource key",
+            ),
+            (
+                "case-42h-com-class-extra-attribute",
+                'ThreadingModel="STA"',
+                'ThreadingModel="STA" EvilAttr="1"',
+                "<com:Class>",
+            ),
+        )
+        for case_name, needle, replacement, expected in manifest_mutations:
+            if needle not in x64_tpl:
+                raise AssertionError(f"self-test {case_name}: mutation anchor {needle!r} missing from template")
+            mutated_root = ET.fromstring(x64_tpl.replace(needle, replacement, 1))
+            expect_fail(case_name, lambda root=mutated_root: verify_manifest_extensions(root), expected)
+
     print(
-        "self-test-bundle OK: 50/50 checks passed "
-        "(29/29 baseline + 21/21 hardened positive & negative bundle/msixupload/store-mode/PRI checks)."
+        "self-test-bundle OK: 60/60 checks passed "
+        "(29/29 baseline + 21/21 hardened positive & negative bundle/msixupload/store-mode/PRI checks "
+        "+ 2/2 positive and 8/8 negative manifest attribute/ms-resource hardening checks)."
     )
     return 0
 
