@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-using System.Runtime.InteropServices;
+using System.Security;
 using Microsoft.UI;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -29,14 +28,15 @@ public sealed partial class SendPage : Page
 {
     private readonly UISettings _uiSettings = new();
     private readonly HashSet<TransferItemModel> _measuringDirectories = [];
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pollTimer;
+    private CancellationTokenSource? _measureCts;
     private bool _koseAnimating;
     private ContentDialog? _activeCancelDialog;
 
-    public SendViewModel ViewModel { get; private set; } = new();
+    public SendViewModel ViewModel { get; private set; } = SendViewModel.CreateDesignPlaceholder();
 
     public SendPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Required;
         InitializeComponent();
         Unloaded += OnPageUnloaded;
     }
@@ -49,21 +49,27 @@ public sealed partial class SendPage : Page
             ViewModel = vm;
             Bindings.Update();
             RefreshKoseAnimation();
-            if (ViewModel.ActiveSessionId != 0 && ViewModel.IsTransferRunning)
+            if (ViewModel.ActiveSessionId != 0)
             {
-                StartPolling();
-                PollSessionOnce();
+                ViewModel.SessionPollingRequested?.Invoke();
             }
 
             TriggerPendingDirectoryMeasurement();
         }
     }
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        StopKoseAnimation();
+        DismissActiveDialog();
+    }
+
     public void TriggerPendingDirectoryMeasurement() => _ = MeasurePendingDirectoriesAsync();
 
     public void ShutdownSession()
     {
-        StopPolling();
+        CancelDirectoryMeasurement();
         DismissActiveDialog();
         ulong sid = ViewModel.ActiveSessionId;
         if (sid != 0)
@@ -81,13 +87,42 @@ public sealed partial class SendPage : Page
             ViewModel.ActiveSessionId = 0;
         }
 
-        RefreshKoseAnimation();
+        StopKoseAnimation();
+    }
+
+    public void StopTrackingBindings()
+    {
+        CancelDirectoryMeasurement();
+        StopKoseAnimation();
+        DismissActiveDialog();
+        Bindings.StopTracking();
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
-        StopPolling();
+        // Active-session FFI polling is owned by MainWindow so tab switches never stall transfers.
+        CancelDirectoryMeasurement();
+        StopKoseAnimation();
         DismissActiveDialog();
+    }
+
+    private void CancelDirectoryMeasurement()
+    {
+        CancellationTokenSource? cts = _measureCts;
+        _measureCts = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if already disposed.
+            }
+
+            cts.Dispose();
+        }
     }
 
     private void OnPagePreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -109,9 +144,11 @@ public sealed partial class SendPage : Page
         ViewModel.Mode = SendInputMode.Text;
     }
 
+    private bool _isPickerOpen;
+
     private void OnCardDragOver(object sender, DragEventArgs e)
     {
-        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        if (ViewModel.Phase == SendPhase.Idle && e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
         }
@@ -119,42 +156,26 @@ public sealed partial class SendPage : Page
 
     private async void OnCardDrop(object sender, DragEventArgs e)
     {
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        if (ViewModel.Phase != SendPhase.Idle || !e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             return;
         }
 
-        IReadOnlyList<IStorageItem> items = await e.DataView.GetStorageItemsAsync();
-        List<string> rawPaths = new(items.Count);
-        foreach (IStorageItem item in items)
+        DragOperationDeferral deferral = e.GetDeferral();
+        try
         {
-            if (!string.IsNullOrWhiteSpace(item.Path))
+            IReadOnlyList<IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+            if (ViewModel.Phase != SendPhase.Idle)
             {
-                rawPaths.Add(item.Path);
+                return;
             }
-        }
 
-        if (rawPaths.Count > 0 && ViewModel.TryAddRawPaths(rawPaths))
-        {
-            _ = MeasurePendingDirectoriesAsync();
-        }
-    }
-
-    private async void OnAddFilesClick(object sender, RoutedEventArgs e)
-    {
-        FileOpenPicker picker = new();
-        picker.FileTypeFilter.Add("*");
-        InitializePickerWindow(picker);
-
-        IReadOnlyList<StorageFile> picked = await picker.PickMultipleFilesAsync();
-        if (picked is { Count: > 0 })
-        {
-            List<string> rawPaths = new(picked.Count);
-            foreach (StorageFile file in picked)
+            List<string> rawPaths = new(items.Count);
+            foreach (IStorageItem item in items)
             {
-                if (!string.IsNullOrWhiteSpace(file.Path))
+                if (!string.IsNullOrWhiteSpace(item.Path))
                 {
-                    rawPaths.Add(file.Path);
+                    rawPaths.Add(item.Path);
                 }
             }
 
@@ -163,21 +184,98 @@ public sealed partial class SendPage : Page
                 _ = MeasurePendingDirectoriesAsync();
             }
         }
+        catch (Exception)
+        {
+            // Ignore transient WinRT drag-and-drop shell failures.
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    private async void OnAddFilesClick(object sender, RoutedEventArgs e)
+    {
+        if (_isPickerOpen || ViewModel.Phase != SendPhase.Idle)
+        {
+            return;
+        }
+
+        _isPickerOpen = true;
+        try
+        {
+            FileOpenPicker picker = new();
+            picker.FileTypeFilter.Add("*");
+            InitializePickerWindow(picker);
+
+            IReadOnlyList<StorageFile> picked = await picker.PickMultipleFilesAsync();
+            if (ViewModel.Phase != SendPhase.Idle)
+            {
+                return;
+            }
+
+            if (picked is { Count: > 0 })
+            {
+                List<string> rawPaths = new(picked.Count);
+                foreach (StorageFile file in picked)
+                {
+                    if (!string.IsNullOrWhiteSpace(file.Path))
+                    {
+                        rawPaths.Add(file.Path);
+                    }
+                }
+
+                if (rawPaths.Count > 0 && ViewModel.TryAddRawPaths(rawPaths))
+                {
+                    _ = MeasurePendingDirectoriesAsync();
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore transient WinRT file picker failures.
+        }
+        finally
+        {
+            _isPickerOpen = false;
+        }
     }
 
     private async void OnAddFolderClick(object sender, RoutedEventArgs e)
     {
-        FolderPicker picker = new();
-        picker.FileTypeFilter.Add("*");
-        InitializePickerWindow(picker);
-
-        StorageFolder? folder = await picker.PickSingleFolderAsync();
-        if (folder is not null && !string.IsNullOrWhiteSpace(folder.Path))
+        if (_isPickerOpen || ViewModel.Phase != SendPhase.Idle)
         {
-            if (ViewModel.TryAddRawPaths(new[] { folder.Path }))
+            return;
+        }
+
+        _isPickerOpen = true;
+        try
+        {
+            FolderPicker picker = new();
+            picker.FileTypeFilter.Add("*");
+            InitializePickerWindow(picker);
+
+            StorageFolder? folder = await picker.PickSingleFolderAsync();
+            if (ViewModel.Phase != SendPhase.Idle)
             {
-                _ = MeasurePendingDirectoriesAsync();
+                return;
             }
+
+            if (folder is not null && !string.IsNullOrWhiteSpace(folder.Path))
+            {
+                if (ViewModel.TryAddRawPaths(new[] { folder.Path }))
+                {
+                    _ = MeasurePendingDirectoriesAsync();
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore transient WinRT folder picker failures.
+        }
+        finally
+        {
+            _isPickerOpen = false;
         }
     }
 
@@ -204,9 +302,9 @@ public sealed partial class SendPage : Page
                 ViewModel.TextClipboardNotice = ViewModel.Strings.SendClipboardEmpty;
             }
         }
-        catch (COMException)
+        catch (Exception)
         {
-            // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN).
+            // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN) or WinRT clipboard failures.
             ViewModel.TextClipboardNotice = ViewModel.Strings.SendClipboardEmpty;
         }
     }
@@ -268,7 +366,7 @@ public sealed partial class SendPage : Page
             }
 
             ViewModel.ActiveSessionId = sid;
-            StartPolling();
+            ViewModel.SessionPollingRequested?.Invoke();
             RefreshKoseAnimation();
         }
         catch (DllNotFoundException)
@@ -295,7 +393,7 @@ public sealed partial class SendPage : Page
             Clipboard.SetContent(pkg);
             ViewModel.CopiedFeedbackVisible = true;
         }
-        catch (COMException)
+        catch (Exception)
         {
             // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN).
         }
@@ -332,7 +430,7 @@ public sealed partial class SendPage : Page
             Clipboard.SetContent(pkg);
             ViewModel.CopiedFeedbackVisible = true;
         }
-        catch (COMException)
+        catch (Exception)
         {
             // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN).
         }
@@ -354,6 +452,7 @@ public sealed partial class SendPage : Page
         ContentDialog dialog = new()
         {
             XamlRoot = XamlRoot,
+            FlowDirection = FlowDirection,
             Title = ViewModel.Strings.CancelTransferTitle,
             Content = ViewModel.Strings.CancelTransferBody,
             PrimaryButtonText = ViewModel.Strings.Stop,
@@ -368,6 +467,10 @@ public sealed partial class SendPage : Page
             {
                 CancelActiveSession();
             }
+        }
+        catch (Exception)
+        {
+            // Ignore dialog cancellation when another modal or window close raced.
         }
         finally
         {
@@ -413,67 +516,8 @@ public sealed partial class SendPage : Page
         }
     }
 
-    private void StartPolling()
-    {
-        if (_pollTimer is null)
-        {
-            _pollTimer = DispatcherQueue.CreateTimer();
-            _pollTimer.Interval = TimeSpan.FromMilliseconds(80);
-            _pollTimer.Tick += OnPollTimerTick;
-        }
-
-        _pollTimer.Start();
-    }
-
-    private void StopPolling()
-    {
-        _pollTimer?.Stop();
-    }
-
-    private void OnPollTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
-    {
-        PollSessionOnce();
-    }
-
-    private void PollSessionOnce()
-    {
-        RefreshKoseAnimation();
-        ulong sid = ViewModel.ActiveSessionId;
-        if (sid == 0)
-        {
-            StopPolling();
-            return;
-        }
-
-        try
-        {
-            if (!NativeBridge.TryPollSessionEvents(sid, out List<SessionEventDto> events, out _))
-            {
-                StopPolling();
-                return;
-            }
-
-            foreach (SessionEventDto ev in events)
-            {
-                ViewModel.ApplySessionEvent(ev);
-                if (ev.Event is "done" or "failed")
-                {
-                    DismissActiveDialog();
-                    DestroyCurrentSession();
-                    RefreshKoseAnimation();
-                    break;
-                }
-            }
-        }
-        catch (DllNotFoundException)
-        {
-            StopPolling();
-        }
-    }
-
     private void DestroyCurrentSession()
     {
-        StopPolling();
         ulong sid = ViewModel.ActiveSessionId;
         if (sid != 0)
         {
@@ -492,13 +536,51 @@ public sealed partial class SendPage : Page
 
     public void DismissCancelDialog() => DismissActiveDialog();
 
+    public async Task DismissCancelDialogAsync()
+    {
+        ContentDialog? dialog = _activeCancelDialog;
+        if (dialog is null)
+        {
+            return;
+        }
+
+        TaskCompletionSource closedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnClosed(ContentDialog sender, ContentDialogClosedEventArgs args) => closedTcs.TrySetResult();
+        dialog.Closed += OnClosed;
+        try
+        {
+            _activeCancelDialog = null;
+            dialog.Hide();
+            await Task.WhenAny(closedTcs.Task, Task.Delay(250));
+        }
+        catch (Exception)
+        {
+            // Ignore transient WinUI dialog teardown errors.
+        }
+        finally
+        {
+            dialog.Closed -= OnClosed;
+        }
+    }
+
     private void DismissActiveDialog()
     {
         _activeCancelDialog?.Hide();
         _activeCancelDialog = null;
     }
 
-    private void RefreshKoseAnimation()
+    private void StopKoseAnimation()
+    {
+        if (_koseAnimating)
+        {
+            SendKoseStoryboard.Stop();
+            _koseAnimating = false;
+        }
+
+        SendKoseRotate.Angle = 0;
+    }
+
+    public void RefreshKoseAnimation()
     {
         bool shouldAnimate = ViewModel.IsTransferRunning && _uiSettings.AnimationsEnabled;
         if (shouldAnimate && !_koseAnimating)
@@ -508,13 +590,7 @@ public sealed partial class SendPage : Page
         }
         else if (!shouldAnimate)
         {
-            if (_koseAnimating)
-            {
-                SendKoseStoryboard.Stop();
-                _koseAnimating = false;
-            }
-
-            SendKoseRotate.Angle = 0;
+            StopKoseAnimation();
         }
     }
 
@@ -533,7 +609,7 @@ public sealed partial class SendPage : Page
         foreach (TransferItemModel item in ViewModel.SelectedItems)
         {
             if (item.IsDirectory
-                && string.Equals(item.FormattedSize, ViewModel.Strings.SendCounting, StringComparison.Ordinal)
+                && item.IsCounting
                 && _measuringDirectories.Add(item))
             {
                 dirs.Add(item);
@@ -545,16 +621,37 @@ public sealed partial class SendPage : Page
             return;
         }
 
+        _measureCts ??= new CancellationTokenSource();
+        CancellationToken ct = _measureCts.Token;
+
         try
         {
             foreach (TransferItemModel dirItem in dirs)
             {
-                ulong bytes = await Task.Run(() => ComputeDirectoryBytes(dirItem.ExtendedPath));
+                if (ct.IsCancellationRequested || !ViewModel.SelectedItems.Contains(dirItem))
+                {
+                    break;
+                }
+
+                ulong bytes = await Task.Run(() => ComputeDirectoryBytes(dirItem.ExtendedPath, ct), ct);
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 dirItem.ByteSize = bytes;
+                dirItem.IsCounting = false;
                 dirItem.FormattedSize = ViewModel.Strings.FormatBytes(bytes);
             }
 
-            ViewModel.UpdateSelectionSummaryFromItems();
+            if (!ct.IsCancellationRequested)
+            {
+                ViewModel.UpdateSelectionSummaryFromItems();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Page unloaded or session shut down during background preview size scan.
         }
         finally
         {
@@ -565,19 +662,32 @@ public sealed partial class SendPage : Page
         }
     }
 
-    private static ulong ComputeDirectoryBytes(string rootPath)
+    private static ulong ComputeDirectoryBytes(string rootPath, CancellationToken ct)
     {
         ulong total = 0;
         try
         {
+            DirectoryInfo rootInfo = new(rootPath);
+            if (!rootInfo.Exists
+                || (rootInfo.Attributes & System.IO.FileAttributes.ReparsePoint) != 0
+                || rootInfo.LinkTarget is not null)
+            {
+                return 0;
+            }
+
             EnumerationOptions opts = new()
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
                 AttributesToSkip = System.IO.FileAttributes.ReparsePoint,
             };
-            foreach (FileInfo file in new DirectoryInfo(rootPath).EnumerateFiles("*", opts))
+            foreach (FileInfo file in rootInfo.EnumerateFiles("*", opts))
             {
+                if (ct.IsCancellationRequested)
+                {
+                    return total;
+                }
+
                 total += (ulong)Math.Max(0, file.Length);
             }
         }
@@ -588,6 +698,10 @@ public sealed partial class SendPage : Page
         catch (UnauthorizedAccessException)
         {
             // Ignore unreadable entries during preview size scan.
+        }
+        catch (SecurityException)
+        {
+            // Ignore security-restricted entries during preview size scan.
         }
 
         return total;

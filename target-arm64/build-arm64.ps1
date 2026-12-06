@@ -724,7 +724,7 @@ $EffectivePublisherDisplayName = if (-not [string]::IsNullOrWhiteSpace($StorePub
 }
 
 Assert-NoControlOrBidiChars -Value $EffectiveIdentityName -Label "IdentityName"
-if ($EffectiveIdentityName -notmatch '^[A-Za-z0-9.-]{3,50}$') {
+if ($EffectiveIdentityName -notmatch '\A[A-Za-z0-9.-]{3,50}\z') {
     throw "Invalid Identity Name '$EffectiveIdentityName'. Expected 3..50 ASCII alphanumeric, dot, or hyphen characters."
 }
 Assert-X500Publisher -Publisher $EffectivePublisher
@@ -734,6 +734,9 @@ if ([string]::IsNullOrWhiteSpace($EffectivePublisherDisplayName) -or $EffectiveP
 Assert-NoControlOrBidiChars -Value $EffectivePublisherDisplayName -Label "PublisherDisplayName"
 
 if ($StoreMode) {
+    if ($SelfSignEphemeral) {
+        throw "-StoreMode and -SelfSignEphemeral are mutually exclusive. Microsoft Store submissions must be unsigned so Microsoft Store signs the package during ingestion."
+    }
     $isPlaceholderIdentity = Test-PlaceholderTestIdentity -IdentityName $EffectiveIdentityName -Publisher $EffectivePublisher
     if ($isPlaceholderIdentity -and -not $AllowTestIdentity) {
         throw "Refusing placeholder test identity (Name='$EffectiveIdentityName', Publisher='$EffectivePublisher') in -StoreMode. Supply Partner Center -StoreIdentityName / -StorePublisher or pass -AllowTestIdentity for dry-runs."
@@ -748,7 +751,7 @@ $ResolvedOutDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) {
 New-Item -ItemType Directory -Force -Path $ResolvedOutDir | Out-Null
 $ResolvedOutDir = (Resolve-Path -LiteralPath $ResolvedOutDir).Path
 
-$WorkRoot = Join-Path $RepoRoot "dist\work-arm64"
+$WorkRoot = Join-Path $ResolvedOutDir "work-arm64"
 $PublishDir = Join-Path $WorkRoot "publish-win-arm64"
 $StagingDir = Join-Path $WorkRoot "staging-arm64"
 $PriWorkDir = Join-Path $WorkRoot "pri-work-arm64"
@@ -836,7 +839,6 @@ try {
     if ($EmitSymbols) {
         $publishArgs += @(
             "-p:DebugSymbols=true",
-            "-p:DebugType=portable",
             "-p:NativeDebugSymbols=true",
             "-p:StripSymbols=false",
             "-p:CopyOutputSymbolsToPublishDirectory=true"
@@ -1062,7 +1064,7 @@ if ($SelfSignEphemeral) {
     }
     finally {
         if ($null -ne $Cert -and (Test-Path -LiteralPath "Cert:\CurrentUser\My\$($Cert.Thumbprint)")) {
-            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($Cert.Thumbprint)" -Force
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($Cert.Thumbprint)" -DeleteKey -Force
         }
     }
 } else {
