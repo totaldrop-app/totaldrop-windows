@@ -83,6 +83,15 @@
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Harden Native AOT executable with DLL search order pinning.
+       NOTE: Do NOT pass /GUARD:CF to .NET 10 Native AOT (ilc.exe): ilc does not
+       emit .gfids$y entries for compiled C# / WinRT callbacks, so /GUARD:CF causes
+       ntdll.dll 0xc0000409 (FAST_FAIL_GUARD_ICALL_CHECK_FAILURE) at WinUI startup.
+       Full -C control-flow-guard=yes + /GUARD:CF remains enforced on all Rust DLLs. -->
+  <ItemGroup>
+    <LinkerArg Include="/DEPENDENTLOADFLAG:0x800" />
+  </ItemGroup>
+
   <!-- Deterministically emit CET_COMPAT (Debug Directory Type=20, bit 0x0001) on x64 Native AOT link -->
   <ItemGroup Condition="'$(Platform)' == 'x64'">
     <LinkerArg Include="/CETCOMPAT" />
