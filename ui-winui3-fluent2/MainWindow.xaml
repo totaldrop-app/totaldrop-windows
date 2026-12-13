@@ -13,7 +13,7 @@
 
     <Grid
         x:Name="RootShellGrid"
-        Background="Transparent"
+        Style="{StaticResource TransparentShellStyle}"
         AllowDrop="True"
         DragOver="OnShellDragOver"
         Drop="OnShellDrop"
@@ -102,7 +102,7 @@
                 Orientation="Horizontal"
                 Spacing="12"
                 VerticalAlignment="Center">
-                <!-- TotalDrop Beam Drop Mark: explicitly LeftToRight so RTL layouts never mirror the mark (docs/tasarim.md, ADR 0030) -->
+                <!-- TotalDrop Beam Drop Mark: explicitly LeftToRight so RTL layouts never mirror the mark (totaldrop-core/docs/design.md, ADR 0030) -->
                 <Viewbox
                     Width="20"
                     Height="20"
