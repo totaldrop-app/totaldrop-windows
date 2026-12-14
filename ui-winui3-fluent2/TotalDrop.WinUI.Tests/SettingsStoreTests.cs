@@ -367,4 +367,82 @@ public sealed class SettingsStoreTests
             Assert.Empty(Directory.GetFiles(tmpConc.Path, "*.tmp"));
         }
     }
+
+    [Fact]
+    public void SendToIntegrationEnabled_PersistsAtomicallyAndSurvivesReload()
+    {
+        using TempSettingsDir tmp = new("sendto-enabled");
+        SettingsStore store = new(tmp.Path);
+        Assert.False(store.SendToIntegrationEnabled);
+
+        Assert.True(store.TrySetSendToIntegrationEnabled(true));
+        Assert.True(store.SendToIntegrationEnabled);
+
+        string rawJson = File.ReadAllText(store.SettingsPath);
+        using (JsonDocument doc = JsonDocument.Parse(rawJson))
+        {
+            Assert.True(doc.RootElement.GetProperty("send_to_integration_enabled").GetBoolean());
+        }
+
+        SettingsStore reloaded = new(tmp.Path);
+        Assert.True(reloaded.SendToIntegrationEnabled);
+
+        Assert.True(reloaded.TrySetSendToIntegrationEnabled(false));
+        Assert.False(reloaded.SendToIntegrationEnabled);
+
+        SettingsStore reloadedOff = new(tmp.Path);
+        Assert.False(reloadedOff.SendToIntegrationEnabled);
+    }
+
+    [Fact]
+    public void TryApplySendToIntegration_PropagatesSyncFailureAndRollsBackOnStorageFailure()
+    {
+        // 1. When shortcut sync fails, settings.json is never written and toggle remains false.
+        using (TempSettingsDir tmpFailSync = new("sendto-sync-fail"))
+        {
+            SettingsStore store = new(tmpFailSync.Path);
+            Assert.False(store.SendToIntegrationEnabled);
+
+            bool applied = store.TryApplySendToIntegration(true, _ => false);
+            Assert.False(applied);
+            Assert.False(store.SendToIntegrationEnabled);
+            Assert.False(File.Exists(store.SettingsPath));
+        }
+
+        // 2. When shortcut sync succeeds and storage succeeds, state persists cleanly.
+        using (TempSettingsDir tmpOk = new("sendto-sync-ok"))
+        {
+            SettingsStore store = new(tmpOk.Path);
+            List<bool> syncCalls = [];
+            bool applied = store.TryApplySendToIntegration(true, target =>
+            {
+                syncCalls.Add(target);
+                return true;
+            });
+            Assert.True(applied);
+            Assert.True(store.SendToIntegrationEnabled);
+            Assert.Equal([true], syncCalls);
+            Assert.True(new SettingsStore(tmpOk.Path).SendToIntegrationEnabled);
+        }
+
+        // 3. When shortcut sync succeeds but storage fails (file occupies settings dir path),
+        //    the shortcut is rolled back to its previous state and false is returned.
+        using (TempSettingsDir tmpBlocked = new("sendto-storage-fail"))
+        {
+            string blockedDir = Path.Combine(tmpBlocked.Path, "blocked-dir");
+            File.WriteAllText(blockedDir, "not a directory");
+            SettingsStore store = new(blockedDir);
+            Assert.False(store.SendToIntegrationEnabled);
+
+            List<bool> syncCalls = [];
+            bool applied = store.TryApplySendToIntegration(true, target =>
+            {
+                syncCalls.Add(target);
+                return true;
+            });
+            Assert.False(applied);
+            Assert.False(store.SendToIntegrationEnabled);
+            Assert.Equal([true, false], syncCalls);
+        }
+    }
 }

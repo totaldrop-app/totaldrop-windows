@@ -25,8 +25,8 @@
 //!   (`ndjson`) `WinUiBridgeMessage` snapshots.
 //! - [`session`]: Projects [`totaldrop_core`] options, async send/receive
 //!   preparation with [`WindowsCancellationToken`], progress events, errors,
-//!   and `Kose` mark motion rules (`UISettings.AnimationsEnabled`) for WinUI 3
-//!   `x:Bind` view models.
+//!   and `Beam Drop` / `Beam Pulse` motion rules (ADR 0030,
+//!   `UISettings.AnimationsEnabled`) for WinUI 3 `x:Bind` view models.
 
 pub mod activation;
 pub mod ipc_router;
@@ -51,8 +51,9 @@ pub use l10n::{
     whole_percent,
 };
 pub use session::{
-    BridgeNetworkConfig, LocalizedTransferError, MARK_CYCLE_MS, MARK_HEX_DARK, MARK_HEX_LIGHT,
-    MARK_QUARTER_MS, MARK_SVG_PATH, TransferViewEvent, WindowsCancellationToken,
+    BridgeNetworkConfig, LocalizedTransferError, MARK_CYCLE_MS, MARK_DONE_CHECK_SVG_PATH,
+    MARK_DONE_SVG_PATH, MARK_HEX_DARK, MARK_HEX_LIGHT, MARK_LOWER_SVG_PATH, MARK_QUARTER_MS,
+    MARK_SVG_PATH, MARK_UPPER_SVG_PATH, TransferViewEvent, WindowsCancellationToken,
     check_windows_destination, connect_windows_receive, prepare_windows_send,
     prepare_windows_text_send, should_animate_mark,
 };
