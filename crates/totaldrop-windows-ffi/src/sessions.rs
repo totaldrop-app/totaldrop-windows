@@ -201,10 +201,38 @@ impl SessionEntry {
     }
 
     fn push_event(&self, event: SessionEvent) {
+        /// Upper bound on buffered non-terminal events per transfer session.
+        const MAX_SESSION_EVENTS: usize = 256;
+
         if let Ok(mut inner) = self.state.lock()
             && !inner.destroyed
             && !inner.terminal
         {
+            if let SessionEvent::Progress {
+                percent: ref new_pct,
+                ..
+            } = event
+                && let Some(last) = inner.events.back_mut()
+                && let SessionEvent::Progress {
+                    percent: ref last_pct,
+                    ..
+                } = *last
+                && last_pct.whole == new_pct.whole
+            {
+                *last = event;
+                return;
+            }
+            if inner.events.len() >= MAX_SESSION_EVENTS {
+                if let Some(pos) = inner
+                    .events
+                    .iter()
+                    .position(|ev| matches!(ev, SessionEvent::Progress { .. }))
+                {
+                    let _ = inner.events.remove(pos);
+                } else {
+                    let _ = inner.events.pop_front();
+                }
+            }
             inner.events.push_back(event);
         }
     }
@@ -286,6 +314,36 @@ fn resolve_send_paths(raw_paths: Vec<String>) -> Result<Vec<PathBuf>, String> {
             out.push(PathBuf::from(raw));
         }
         Ok(out)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn resolve_receive_dest_windows(dest_dir: &str) -> Result<PathBuf, String> {
+    let parsed = totaldrop_windows_bridge::activation::WindowsSelectionPath::parse(dest_dir)
+        .map_err(|e| e.to_string())?;
+    Ok(PathBuf::from(parsed.extended_path()))
+}
+
+fn resolve_receive_dest(dest_dir: &str) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        resolve_receive_dest_windows(dest_dir)
+    }
+    #[cfg(not(windows))]
+    {
+        if dest_dir.is_empty() {
+            return Err("receive destination must not be empty".to_owned());
+        }
+        if dest_dir.as_bytes().contains(&0) {
+            return Err("receive destination must not contain a NUL byte".to_owned());
+        }
+        if dest_dir.chars().any(|c| {
+            let code = u32::from(c);
+            code <= 0x1F || (0x7F..=0x9F).contains(&code)
+        }) {
+            return Err("receive destination must not contain control characters".to_owned());
+        }
+        Ok(PathBuf::from(dest_dir))
     }
 }
 
@@ -393,7 +451,7 @@ fn validate_session_server_urls(cfg: &BridgeNetworkConfig) -> Result<(), CoreErr
         return Err(CoreError::Rendezvous("invalid server address".to_owned()));
     }
 
-    let relay_trimmed = cfg.relay_server.trim();
+    let relay_trimmed = cfg.relay_server.trim_matches(' ');
     if !relay_trimmed.is_empty() && !BridgeNetworkConfig::is_valid_rendezvous_url(&cfg.relay_server)
     {
         return Err(CoreError::Rendezvous("invalid server address".to_owned()));
@@ -511,6 +569,16 @@ pub(crate) fn start_send_files(
     };
 
     TRANSFERS.spawn(&RUNTIME, async move {
+        if entry.cancel.is_cancelled() || entry.is_destroyed() {
+            let localized = LocalizedTransferError::from_core_error(
+                &CoreError::Stopped,
+                &entry.localizer,
+                true,
+            );
+            entry.finish_with(SessionEvent::from_localized_error(localized));
+            return;
+        }
+
         let paths = match resolve_send_paths(raw_paths) {
             Ok(p) => p,
             Err(msg) => {
@@ -617,6 +685,16 @@ pub(crate) fn start_send_text(
     };
 
     TRANSFERS.spawn(&RUNTIME, async move {
+        if entry.cancel.is_cancelled() || entry.is_destroyed() {
+            let localized = LocalizedTransferError::from_core_error(
+                &CoreError::Stopped,
+                &entry.localizer,
+                true,
+            );
+            entry.finish_with(SessionEvent::from_localized_error(localized));
+            return;
+        }
+
         if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_TEXT {
             let localized = LocalizedTransferError::text_too_long(&entry.localizer);
             entry.finish_with(SessionEvent::from_localized_error(localized));
@@ -639,6 +717,16 @@ pub(crate) fn start_send_text(
                 return;
             }
         };
+
+        if entry.cancel.is_cancelled() || entry.is_destroyed() {
+            let localized = LocalizedTransferError::from_core_error(
+                &CoreError::Stopped,
+                &entry.localizer,
+                true,
+            );
+            entry.finish_with(SessionEvent::from_localized_error(localized));
+            return;
+        }
 
         let code = ValidatedCode::from_proto(prepared.code());
         let (files, total_bytes) = prepared.totals();
@@ -701,6 +789,16 @@ pub(crate) fn start_receive_connect(
     };
 
     TRANSFERS.spawn(&RUNTIME, async move {
+        if entry.cancel.is_cancelled() || entry.is_destroyed() {
+            let localized = LocalizedTransferError::from_core_error(
+                &CoreError::Stopped,
+                &entry.localizer,
+                false,
+            );
+            entry.finish_with(SessionEvent::from_localized_error(localized));
+            return;
+        }
+
         if let Err(err) = validate_session_server_urls(&cfg) {
             let localized = LocalizedTransferError::from_core_error(&err, &entry.localizer, false);
             entry.finish_with(SessionEvent::from_localized_error(localized));
@@ -821,24 +919,59 @@ async fn run_accept_receive_files(
         return;
     }
 
-    let dest = PathBuf::from(&dest_dir);
-    if std::fs::symlink_metadata(&dest).is_err()
-        && let Err(io_err) = std::fs::create_dir_all(&dest)
-    {
-        let _ = offer.stop().await;
-        let core_err = CoreError::Io(io_err);
-        let localized = LocalizedTransferError::from_core_error(&core_err, &entry.localizer, false);
-        entry.finish_with(SessionEvent::from_localized_error(localized));
-        return;
-    }
-
-    let checked_dest = match check_windows_destination(&dest) {
-        Ok(canonical) => canonical,
-        Err(err) => {
+    let dest = match resolve_receive_dest(&dest_dir) {
+        Ok(path) => path,
+        Err(msg) => {
             let _ = offer.stop().await;
+            entry.finish_with(SessionEvent::Failed {
+                kind: "storage".to_owned(),
+                l10n_key: "errorStorage".to_owned(),
+                cause: String::new(),
+                summary: entry.localizer.text("errorStorage"),
+                cause_detail: None,
+                technical_english: totaldrop_l10n::reveal_controls(&msg),
+            });
+            return;
+        }
+    };
+    let dest_for_io = dest.clone();
+    let prep_handle = tokio::task::spawn_blocking(move || {
+        if std::fs::symlink_metadata(&dest_for_io).is_err()
+            && let Err(io_err) = std::fs::create_dir_all(&dest_for_io)
+        {
+            return Err(CoreError::Io(io_err));
+        }
+        check_windows_destination(&dest_for_io)
+    });
+
+    let checked_dest = tokio::select! {
+        () = entry.cancel.wait_cancelled() => {
+            let err = offer.stop().await;
             let localized = LocalizedTransferError::from_core_error(&err, &entry.localizer, false);
             entry.finish_with(SessionEvent::from_localized_error(localized));
             return;
+        }
+        joined = prep_handle => match joined {
+            Ok(Ok(canonical)) => canonical,
+            Ok(Err(err)) => {
+                let _ = offer.stop().await;
+                let localized =
+                    LocalizedTransferError::from_core_error(&err, &entry.localizer, false);
+                entry.finish_with(SessionEvent::from_localized_error(localized));
+                return;
+            }
+            Err(join_err) => {
+                let _ = offer.stop().await;
+                entry.finish_with(SessionEvent::Failed {
+                    kind: "storage".to_owned(),
+                    l10n_key: "errorStorage".to_owned(),
+                    cause: String::new(),
+                    summary: entry.localizer.text("errorStorage"),
+                    cause_detail: None,
+                    technical_english: totaldrop_l10n::reveal_controls(&join_err.to_string()),
+                });
+                return;
+            }
         }
     };
 
@@ -1663,5 +1796,191 @@ mod tests {
         // Walk unavailable (None) -> safe fallback preserving files + dirs == total_entries.
         assert_eq!(reconcile_manifest_counts(None, 5, 4133), (5, 0));
         assert_eq!(reconcile_manifest_counts(None, 1, 0), (1, 0));
+    }
+
+    #[test]
+    fn tier5_validate_session_server_urls_rejects_bidi_and_non_ascii() {
+        let hostile_urls = [
+            "wss://example.test/\u{202E}evil",
+            "wss://example.test/\u{2066}spoof",
+            "wss://example.test/\u{FDD0}bad",
+            "wss://example.test/\u{E0041}tag",
+            "wss://example.test\u{00A0}",
+        ];
+        for bad in hostile_urls {
+            let cfg_rdv = BridgeNetworkConfig {
+                rendezvous_server: bad.to_owned(),
+                relay_server: String::new(),
+                stun_server: String::new(),
+                privacy_relay_only: false,
+                stronger_three_word_code: false,
+            };
+            assert!(
+                validate_session_server_urls(&cfg_rdv).is_err(),
+                "rendezvous_server with Bidi/non-ASCII must be rejected: {bad:?}"
+            );
+
+            let cfg_relay = BridgeNetworkConfig {
+                rendezvous_server: "ws://127.0.0.1:4400".to_owned(),
+                relay_server: bad.to_owned(),
+                stun_server: String::new(),
+                privacy_relay_only: false,
+                stronger_three_word_code: false,
+            };
+            assert!(
+                validate_session_server_urls(&cfg_relay).is_err(),
+                "relay_server with Bidi/non-ASCII must be rejected: {bad:?}"
+            );
+        }
+
+        let cfg_nbsp_relay = BridgeNetworkConfig {
+            rendezvous_server: "ws://127.0.0.1:4400".to_owned(),
+            relay_server: "\u{00A0}".to_owned(),
+            stun_server: String::new(),
+            privacy_relay_only: false,
+            stronger_three_word_code: false,
+        };
+        assert!(validate_session_server_urls(&cfg_nbsp_relay).is_err());
+
+        let cfg_ok = BridgeNetworkConfig {
+            rendezvous_server: "ws://127.0.0.1:4400".to_owned(),
+            relay_server: String::new(),
+            stun_server: String::new(),
+            privacy_relay_only: false,
+            stronger_three_word_code: false,
+        };
+        assert!(validate_session_server_urls(&cfg_ok).is_ok());
+    }
+
+    #[test]
+    fn tier5_resolve_receive_dest_rejects_unsafe_paths_and_normalizes_long_windows_dest() {
+        // Cross-platform control/empty/NUL rejection.
+        for bad in [
+            "",
+            "/tmp/bad\0dir",
+            "/tmp/bad\x1bdir",
+            "/tmp/bad\u{009B}dir",
+        ] {
+            assert!(
+                resolve_receive_dest(bad).is_err(),
+                "resolve_receive_dest must reject {bad:?}"
+            );
+        }
+
+        // Windows path confinement & MAX_PATH extended-length normalization (exercised everywhere).
+        for bad_win in [
+            "",
+            r"..\escape",
+            r"relative\dir",
+            r"\\.\PhysicalDrive0",
+            r"\\?\GLOBALROOT\Device\Harddisk0",
+            r"C:\Users\Alice\CON",
+            r"C:\Users\Alice\Downloads:ads",
+            "C:\\Users\\Alice\\dir\x07",
+            "C:\\Users\\Alice\\dir\u{009B}",
+            r"C:\Users\Alice\..\Bob",
+        ] {
+            assert!(
+                resolve_receive_dest_windows(bad_win).is_err(),
+                "resolve_receive_dest_windows must reject {bad_win:?}"
+            );
+        }
+
+        let deep_seg = "d".repeat(60);
+        let long_win = format!(
+            r"C:\Users\Alice\Downloads\{deep_seg}\{deep_seg}\{deep_seg}\{deep_seg}\TotalDrop"
+        );
+        assert!(long_win.encode_utf16().count() > 260);
+        let normalized = resolve_receive_dest_windows(&long_win);
+        assert_eq!(
+            normalized,
+            Ok(PathBuf::from(format!(r"\\?\{long_win}"))),
+            "long Windows destination must normalize to \\\\?\\ extended path"
+        );
+
+        #[cfg(windows)]
+        {
+            assert!(resolve_receive_dest(r"\\.\PhysicalDrive0").is_err());
+            assert!(resolve_receive_dest(r"..\escape").is_err());
+            assert!(resolve_receive_dest(r"C:\Users\Alice\dir:stream").is_err());
+            assert_eq!(
+                resolve_receive_dest(&long_win),
+                Ok(PathBuf::from(format!(r"\\?\{long_win}")))
+            );
+        }
+    }
+
+    #[test]
+    fn session_event_queue_coalesces_progress_and_bounds_growth()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let localizer = WindowsLocalizer::new(["en-US"], Some("en-US"));
+        let entry = SessionEntry::new(localizer);
+
+        // Push a critical non-progress event first, then flood 5,000 Progress updates.
+        entry.push_event(SessionEvent::CodeReady {
+            code: totaldrop_windows_bridge::ValidatedCode::from_user_input("7-harbor-rocket")?,
+            share_text: "Get my files with TotalDrop. Code: 7-harbor-rocket".to_owned(),
+            files: 1,
+            dirs: 0,
+            total_bytes: 5_000,
+            formatted_total: "5.0 kB".to_owned(),
+            skipped: 0,
+            is_text: false,
+        });
+
+        for done_bytes in 1..=5_000u64 {
+            let percent = entry.localizer.format_percent(done_bytes, 5_000);
+            entry.push_event(SessionEvent::Progress {
+                done_bytes,
+                total_bytes: 5_000,
+                formatted_done: entry.localizer.format_bytes(done_bytes),
+                formatted_total: entry.localizer.format_bytes(5_000),
+                percent,
+            });
+        }
+
+        let inner = entry.state.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(
+            inner.events.len(),
+            102,
+            "5,000 Progress updates must coalesce to 1 CodeReady + 101 integer percent milestones"
+        );
+        assert!(matches!(
+            inner.events.front(),
+            Some(SessionEvent::CodeReady { .. })
+        ));
+        assert!(matches!(
+            inner.events.back(),
+            Some(SessionEvent::Progress {
+                done_bytes: 5_000,
+                ..
+            })
+        ));
+        drop(inner);
+
+        // Even oscillating percentages can never push the queue past MAX_SESSION_EVENTS (256)
+        // or evict the leading CodeReady event.
+        for i in 0..1_000u64 {
+            let done_bytes = if (i & 1) == 0 { 1_000 } else { 2_500 };
+            let percent = entry.localizer.format_percent(done_bytes, 5_000);
+            entry.push_event(SessionEvent::Progress {
+                done_bytes,
+                total_bytes: 5_000,
+                formatted_done: entry.localizer.format_bytes(done_bytes),
+                formatted_total: entry.localizer.format_bytes(5_000),
+                percent,
+            });
+        }
+        let inner = entry.state.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            inner.events.len() <= 256,
+            "queue exceeded hard bound: {}",
+            inner.events.len()
+        );
+        assert!(matches!(
+            inner.events.front(),
+            Some(SessionEvent::CodeReady { .. })
+        ));
+        Ok(())
     }
 }

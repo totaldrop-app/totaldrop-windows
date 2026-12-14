@@ -182,22 +182,14 @@ impl IpcFrameDecoder {
         Ok(())
     }
 
-    /// Feeds raw bytes read from the Named Pipe into the decoder, returning zero
-    /// or more validated [`ActivationEnvelope`] frames in arrival order.
-    ///
-    /// # Errors
-    ///
-    /// - [`ActivationError::EnvelopeTooLarge`] immediately upon completing a
-    ///   4-byte header whose declared length exceeds [`MAX_IPC_FRAME_BYTES`],
-    ///   without allocating heap memory.
-    /// - [`ActivationError::MalformedIpcFrame`] on a zero-length frame header.
-    /// - Any [`ActivationError`] returned by
-    ///   [`ActivationEnvelope::from_json_bytes`] when a completed frame fails
-    ///   JSON parsing, schema version checks, or path/URI validation.
-    pub fn push_bytes(
+    /// Feeds an arbitrary byte slice read from the Named Pipe into the decoder,
+    /// returning every complete [`ActivationEnvelope`] decoded **and** any
+    /// trailing [`ActivationError`] without discarding earlier valid envelopes
+    /// from the same coalesced read buffer.
+    pub fn push_bytes_partial(
         &mut self,
         mut chunk: &[u8],
-    ) -> Result<Vec<ActivationEnvelope>, ActivationError> {
+    ) -> (Vec<ActivationEnvelope>, Option<ActivationError>) {
         let mut completed = Vec::new();
 
         while !chunk.is_empty() {
@@ -206,7 +198,7 @@ impl IpcFrameDecoder {
                 let take = remaining.min(chunk.len());
                 let Some((part, rest)) = chunk.split_at_checked(take) else {
                     self.reset();
-                    return Err(ActivationError::MalformedIpcFrame);
+                    return (completed, Some(ActivationError::MalformedIpcFrame));
                 };
                 self.payload_buf.extend_from_slice(part);
                 chunk = rest;
@@ -226,7 +218,7 @@ impl IpcFrameDecoder {
                         Ok(envelope) => completed.push(envelope),
                         Err(err) => {
                             self.payload_buf.shrink_to_fit();
-                            return Err(err);
+                            return (completed, Some(err));
                         }
                     }
                 }
@@ -239,7 +231,7 @@ impl IpcFrameDecoder {
                     self.header_buf.get_mut(self.header_filled..end),
                 ) else {
                     self.reset();
-                    return Err(ActivationError::MalformedIpcFrame);
+                    return (completed, Some(ActivationError::MalformedIpcFrame));
                 };
                 dest.copy_from_slice(part);
                 self.header_filled = end;
@@ -249,28 +241,50 @@ impl IpcFrameDecoder {
                     break;
                 }
 
-                let declared_len =
-                    usize::try_from(u32::from_le_bytes(self.header_buf)).map_err(|_| {
-                        self.reset();
-                        ActivationError::MalformedIpcFrame
-                    })?;
+                let Ok(declared_len) = usize::try_from(u32::from_le_bytes(self.header_buf)) else {
+                    self.reset();
+                    return (completed, Some(ActivationError::MalformedIpcFrame));
+                };
 
                 if declared_len > MAX_IPC_FRAME_BYTES {
                     self.reset();
-                    return Err(ActivationError::EnvelopeTooLarge {
-                        byte_len: declared_len,
-                    });
+                    return (
+                        completed,
+                        Some(ActivationError::EnvelopeTooLarge {
+                            byte_len: declared_len,
+                        }),
+                    );
                 }
                 if declared_len == 0 {
                     self.reset();
-                    return Err(ActivationError::MalformedIpcFrame);
+                    return (completed, Some(ActivationError::MalformedIpcFrame));
                 }
 
                 self.expected_payload_len = Some(declared_len);
             }
         }
 
-        Ok(completed)
+        (completed, None)
+    }
+
+    /// Feeds raw bytes read from the Named Pipe into the decoder, returning zero
+    /// or more validated [`ActivationEnvelope`] frames in arrival order.
+    ///
+    /// # Errors
+    ///
+    /// - [`ActivationError::EnvelopeTooLarge`] immediately upon completing a
+    ///   4-byte header whose declared length exceeds [`MAX_IPC_FRAME_BYTES`],
+    ///   without allocating heap memory.
+    /// - [`ActivationError::MalformedIpcFrame`] on a zero-length frame header.
+    /// - Any [`ActivationError`] returned by
+    ///   [`ActivationEnvelope::from_json_bytes`] when a completed frame fails
+    ///   JSON parsing, schema version checks, or path/URI validation.
+    pub fn push_bytes(&mut self, chunk: &[u8]) -> Result<Vec<ActivationEnvelope>, ActivationError> {
+        let (completed, err) = self.push_bytes_partial(chunk);
+        match err {
+            None => Ok(completed),
+            Some(e) => Err(e),
+        }
     }
 }
 
@@ -343,7 +357,7 @@ pub enum WinUiBridgeMessage {
     /// (`ADR 0019`).
     TransferFailed(LocalizedTransferError),
     /// TotalDrop `Kose` brand mark motion and theme color snapshot gated by
-    /// `UISettings.AnimationsEnabled` (`ADR 0016`, `docs/tasarim.md`).
+    /// `UISettings.AnimationsEnabled` (`ADR 0016`, `totaldrop-core/docs/design.md`).
     MarkAnimationState {
         /// Whether the 3.2-second 4-quarter rotation animation should run.
         animate: bool,
@@ -436,6 +450,14 @@ pub fn decode_ndjson_stream(stream: &str) -> Result<Vec<WinUiBridgeMessage>, Act
     Ok(out)
 }
 
+/// Upper bound on queued [`WinUiBridgeMessage`] snapshots retained in
+/// [`WinUiWindowRouter::outbox`] before oldest messages are evicted.
+pub const MAX_OUTBOX_MESSAGES: usize = 256;
+
+/// Maximum retained `Vec` capacity in [`WinUiWindowRouter::outbox`] after
+/// draining.
+const MAX_RETAINED_OUTBOX_CAP: usize = 64;
+
 /// Stateful single-window coordinator and Named Pipe IPC router for WinUI 3
 /// (`MainWindow`).
 #[derive(Debug)]
@@ -478,6 +500,29 @@ impl WinUiWindowRouter {
             decoder: IpcFrameDecoder::new(),
             outbox: vec![initial_bundle, initial_mark],
         }
+    }
+
+    fn push_outbox(&mut self, msg: WinUiBridgeMessage) {
+        if matches!(
+            msg,
+            WinUiBridgeMessage::TransferEvent(TransferViewEvent::Progress { .. })
+        ) && let Some(last) = self.outbox.last_mut()
+            && matches!(
+                last,
+                WinUiBridgeMessage::TransferEvent(TransferViewEvent::Progress { .. })
+            )
+        {
+            *last = msg;
+            return;
+        }
+        if self.outbox.len() >= MAX_OUTBOX_MESSAGES {
+            let excess = self
+                .outbox
+                .len()
+                .saturating_sub(MAX_OUTBOX_MESSAGES.saturating_sub(1));
+            self.outbox.drain(..excess);
+        }
+        self.outbox.push(msg);
     }
 
     /// Windows Terminal Services session ID owning this router's Named Pipe.
@@ -531,7 +576,7 @@ impl WinUiWindowRouter {
             self.activity.is_transferring(),
             self.windows_animations_enabled,
         );
-        self.outbox.push(mark.clone());
+        self.push_outbox(mark.clone());
         mark
     }
 
@@ -544,7 +589,7 @@ impl WinUiWindowRouter {
             self.activity.is_transferring(),
             self.windows_animations_enabled,
         );
-        self.outbox.push(mark.clone());
+        self.push_outbox(mark.clone());
         mark
     }
 
@@ -556,7 +601,7 @@ impl WinUiWindowRouter {
         let msg = WinUiBridgeMessage::UiBundleReady(Box::new(
             self.localizer.ui_bundle(&self.app_version),
         ));
-        self.outbox.push(msg.clone());
+        self.push_outbox(msg.clone());
         msg
     }
 
@@ -622,14 +667,18 @@ impl WinUiWindowRouter {
             }
         };
 
-        self.outbox
-            .push(WinUiBridgeMessage::RouteDecision(decision.clone()));
+        self.push_outbox(WinUiBridgeMessage::RouteDecision(decision.clone()));
         decision
     }
 
     /// Feeds a raw byte slice read from the session Named Pipe through
     /// [`IpcFrameDecoder`] and routes every completed [`ActivationEnvelope`] in
     /// order.
+    ///
+    /// When a coalesced read buffer contains valid frames followed by a
+    /// malformed/oversized trailing frame, every preceding valid envelope is
+    /// still routed into the outbox before the trailing [`ActivationError`] is
+    /// returned.
     ///
     /// # Errors
     ///
@@ -639,10 +688,13 @@ impl WinUiWindowRouter {
         &mut self,
         chunk: &[u8],
     ) -> Result<Vec<RouterDecision>, ActivationError> {
-        let envelopes = self.decoder.push_bytes(chunk)?;
+        let (envelopes, trailing_err) = self.decoder.push_bytes_partial(chunk);
         let mut decisions = Vec::with_capacity(envelopes.len());
         for envelope in envelopes {
             decisions.push(self.route_envelope(envelope));
+        }
+        if let Some(err) = trailing_err {
+            return Err(err);
         }
         Ok(decisions)
     }
@@ -669,7 +721,7 @@ impl WinUiWindowRouter {
                 total_bytes: *total,
             };
             if !was_transferring {
-                self.outbox.push(WinUiBridgeMessage::mark_animation_state(
+                self.push_outbox(WinUiBridgeMessage::mark_animation_state(
                     true,
                     self.windows_animations_enabled,
                 ));
@@ -678,7 +730,7 @@ impl WinUiWindowRouter {
 
         let view_event = TransferViewEvent::from_core_event(event, &self.localizer);
         let msg = WinUiBridgeMessage::TransferEvent(view_event);
-        self.outbox.push(msg.clone());
+        self.push_outbox(msg.clone());
         msg
     }
 
@@ -708,14 +760,14 @@ impl WinUiWindowRouter {
         let was_transferring = self.activity.is_transferring();
         self.activity = WindowsActivityState::Idle;
         if was_transferring {
-            self.outbox.push(WinUiBridgeMessage::mark_animation_state(
+            self.push_outbox(WinUiBridgeMessage::mark_animation_state(
                 false,
                 self.windows_animations_enabled,
             ));
         }
         let localized = LocalizedTransferError::from_core_error(err, &self.localizer, is_sender);
         let msg = WinUiBridgeMessage::TransferFailed(localized);
-        self.outbox.push(msg.clone());
+        self.push_outbox(msg.clone());
         msg
     }
 
@@ -733,6 +785,9 @@ impl WinUiWindowRouter {
     pub fn drain_ndjson(&mut self) -> Result<String, ActivationError> {
         let encoded = encode_ndjson_batch(&self.outbox)?;
         self.outbox.clear();
+        if self.outbox.capacity() > MAX_RETAINED_OUTBOX_CAP {
+            self.outbox.shrink_to_fit();
+        }
         Ok(encoded)
     }
 }
@@ -758,6 +813,45 @@ mod tests {
             "expected oversized payload_buf capacity to shrink after large frame, got {}",
             decoder.payload_buf.capacity()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn router_outbox_coalesces_progress_bounds_growth_and_shrinks_on_drain()
+    -> Result<(), ActivationError> {
+        let loc = WindowsLocalizer::new(["en-US"], Some("en-US"));
+        let mut router = WinUiWindowRouter::new(1, loc, "0.1.0-beta.1", true);
+        let _ = router.drain_ndjson()?;
+
+        // Flood 10,000 progress updates: must coalesce into 1 animation mark + 1 progress event.
+        for done in 1..=10_000u64 {
+            let _ = router.on_core_event(Event::Progress {
+                done,
+                total: 10_000,
+            });
+        }
+        assert_eq!(router.pending_message_count(), 2);
+        let drained = router.drain_messages();
+        assert_eq!(drained.len(), 2);
+        assert!(matches!(
+            drained.last(),
+            Some(WinUiBridgeMessage::TransferEvent(
+                TransferViewEvent::Progress {
+                    done_bytes: 10_000,
+                    total_bytes: 10_000,
+                    ..
+                }
+            ))
+        ));
+
+        // Flood non-progress snapshots beyond MAX_OUTBOX_MESSAGES and verify cap + shrink.
+        for idx in 0..(MAX_OUTBOX_MESSAGES + 128) {
+            let _ = router.set_animations_enabled(idx % 2 == 0);
+        }
+        assert_eq!(router.pending_message_count(), MAX_OUTBOX_MESSAGES);
+        let _ = router.drain_ndjson()?;
+        assert_eq!(router.pending_message_count(), 0);
+        assert!(router.outbox.capacity() <= MAX_RETAINED_OUTBOX_CAP);
         Ok(())
     }
 }

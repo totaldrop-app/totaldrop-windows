@@ -332,7 +332,7 @@ lib.totaldrop_win_router_create.argtypes = [
     ctypes.c_char_p,
     ctypes.c_char_p,
     ctypes.c_char_p,
-    ctypes.c_bool,
+    ctypes.c_uint8,
 ]
 lib.totaldrop_win_router_create.restype = ctypes.c_uint64
 
@@ -352,7 +352,7 @@ lib.totaldrop_win_router_update_locale_json.restype = ctypes.c_void_p
 
 lib.totaldrop_win_router_set_animations_json.argtypes = [
     ctypes.c_uint64,
-    ctypes.c_bool,
+    ctypes.c_uint8,
 ]
 lib.totaldrop_win_router_set_animations_json.restype = ctypes.c_void_p
 
@@ -460,7 +460,7 @@ assert lib.totaldrop_win_session_cancel(0) == -3
 assert lib.totaldrop_win_session_destroy(0) == -3
 
 # Phase 3 router live C ABI smoke test
-router_id = lib.totaldrop_win_router_create(1, b"en-US", b"en-US", None, True)
+router_id = lib.totaldrop_win_router_create(1, b"en-US", b"en-US", None, 1)
 assert router_id > 0, f"expected non-zero router handle, got {router_id}"
 
 initial_ndjson = take_str(lib.totaldrop_win_router_drain_ndjson(router_id))
@@ -478,8 +478,11 @@ act_msg = take_json(
 assert act_msg.get("kind") == "mark_animation_state"
 assert act_msg.get("data", {}).get("animate") is True
 
-anim_off = take_json(lib.totaldrop_win_router_set_animations_json(router_id, False))
+anim_off = take_json(lib.totaldrop_win_router_set_animations_json(router_id, 0))
 assert anim_off.get("data", {}).get("animate") is False
+
+anim_ff = take_json(lib.totaldrop_win_router_set_animations_json(router_id, 0xFF))
+assert anim_ff.get("data", {}).get("animate") is True
 
 idle_msg = take_json(lib.totaldrop_win_router_set_activity_json(router_id, b'{"state":"idle"}'))
 assert idle_msg.get("data", {}).get("animate") is False
@@ -1945,8 +1948,12 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
                 f"AppxManifest.xml <Properties> must contain exactly 1 <{prop_tag}> "
                 f"(doc={len(doc_tags)}, direct={len(direct_tags)})"
             )
-        if not (direct_tags[0].text or "").strip():
+        prop_val = (direct_tags[0].text or "").strip()
+        if not prop_val:
             raise ValueError(f"AppxManifest.xml <Properties>/<{prop_tag}> must be non-empty")
+        _check_no_control_or_bidi(prop_val, f"AppxManifest.xml <Properties>/<{prop_tag}>")
+        if len(prop_val) > 256:
+            raise ValueError(f"AppxManifest.xml <Properties>/<{prop_tag}> exceeds 256 characters")
 
     # 0b. <Dependencies> exact Windows.Desktop >= 10.0.19041.0 and Microsoft.WindowsAppRuntime.1.8.
     doc_deps = manifest_root.findall(f".//{appx_ns}Dependencies")
@@ -2361,39 +2368,215 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
         )
 
 
+REQUIRED_PRI_RESOURCE_KEYS: tuple[str, ...] = (
+    "appTagline",
+    "sendTitle",
+    "receiveTitle",
+    "desktopSendWith",
+    "keepAwakeReason",
+)
+REQUIRED_PRI_TARGET_SIZES: tuple[str, ...] = ("16", "24", "32", "48", "256")
+REQUIRED_PRI_FILES: tuple[str, ...] = (
+    "StoreLogo.png",
+    "Square44x44Logo.png",
+    "Square150x150Logo.png",
+    "Wide310x150Logo.png",
+    "Square71x71Logo.png",
+    "Square310x310Logo.png",
+    "App.xbf",
+    "MainWindow.xbf",
+    "SendPage.xbf",
+    "ReceivePage.xbf",
+    "SettingsPage.xbf",
+)
+
+
+def _pri_local_tag(el: ET.Element) -> str:
+    return el.tag.split("}", 1)[-1]
+
+
+def _extract_pri_candidate_qualifiers(
+    cand: ET.Element,
+    qualifier_sets: dict[str, list[tuple[str, str]]],
+) -> list[tuple[str, str]]:
+    """Extract qualifier (name, value) pairs from inline qualifiers=, child <Qualifier>/<QualifierSet>, and qualifierSet=."""
+    pairs: list[tuple[str, str]] = []
+    inline = cand.attrib.get("qualifiers", "").strip()
+    if inline:
+        for tok in re.split(r"[,;]", inline):
+            tok = tok.strip()
+            if not tok:
+                continue
+            parts = re.split(r"[-=]", tok, maxsplit=1)
+            if len(parts) == 2:
+                k, v = parts[0].strip(), parts[1].strip()
+                if k and v:
+                    pairs.append((k, v))
+    for child in cand:
+        child_tag = _pri_local_tag(child)
+        if child_tag == "Qualifier":
+            qname = child.attrib.get("name", "").strip()
+            qval = child.attrib.get("value", "").strip()
+            if qname and qval:
+                pairs.append((qname, qval))
+        elif child_tag == "QualifierSet":
+            found_inline_q = False
+            for q in child:
+                if _pri_local_tag(q) == "Qualifier":
+                    qname = q.attrib.get("name", "").strip()
+                    qval = q.attrib.get("value", "").strip()
+                    if qname and qval:
+                        pairs.append((qname, qval))
+                        found_inline_q = True
+            if not found_inline_q:
+                qidx = child.attrib.get("index", "").strip()
+                if qidx and qidx in qualifier_sets:
+                    pairs.extend(qualifier_sets[qidx])
+    qset_ref = cand.attrib.get("qualifierSet", "").strip()
+    if qset_ref and qset_ref in qualifier_sets:
+        pairs.extend(qualifier_sets[qset_ref])
+    return pairs
+
+
 def verify_pri_dump(pri_dump_path: Path) -> None:
-    raw = pri_dump_path.read_bytes()
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        text = raw.decode("utf-16", errors="replace")
-    else:
-        text = raw.decode("utf-8-sig", errors="replace")
-    upper_text = text.upper()
-    required_tokens = (
-        "StoreLogo.png",
-        "Square44x44Logo.png",
-        "Square150x150Logo.png",
-        "Wide310x150Logo.png",
-        "Square71x71Logo.png",
-        "Square310x310Logo.png",
-        "App.xbf",
-        "MainWindow.xbf",
-        "SendPage.xbf",
-        "ReceivePage.xbf",
-        "SettingsPage.xbf",
-    )
-    missing = [tok for tok in required_tokens if tok not in text]
-    for qualifier in ("UNPLATED", "LIGHTUNPLATED"):
-        if not re.search(rf"(?<![A-Z0-9]){qualifier}(?![A-Z0-9])", upper_text):
-            missing.append(qualifier)
-    if missing:
-        raise ValueError(f"resources.pri dump missing expected entries: {missing}")
+    """Parse MakePri.exe XML dump and verify all 35 locales, 5 UI/COM keys, 6 logos, 5 XBFs, and 5x2 unplated matrix."""
+    root = ET.parse(pri_dump_path).getroot()
 
-    for lang_marker in ('"EN"', '"TR"', '"AR"', '"JA"', '"ZH-HANS"', '"ZH-HANT"'):
-        if lang_marker not in upper_text:
-            raise ValueError(f"resources.pri dump missing locale candidate {lang_marker}")
+    qualifier_sets: dict[str, list[tuple[str, str]]] = {}
+    for el in root.iter():
+        if _pri_local_tag(el) != "QualifierSet":
+            continue
+        qidx = el.attrib.get("index", "").strip()
+        if not qidx:
+            continue
+        qpairs: list[tuple[str, str]] = []
+        for child in el:
+            if _pri_local_tag(child) == "Qualifier":
+                qname = child.attrib.get("name", "").strip()
+                qval = child.attrib.get("value", "").strip()
+                if qname and qval:
+                    qpairs.append((qname, qval))
+        if qpairs:
+            qualifier_sets[qidx] = qpairs
+
+    named_resources_with_cands: set[str] = set()
+    named_leaf_lower: set[str] = set()
+    # Map (subtree_full_path, raw_normalized_name) -> language set so unrelated subtrees
+    # (e.g. Other/appTagline vs Resources/appTagline) neither mask nor cross-contaminate each other.
+    lang_by_resource_path: dict[tuple[str, str], set[str]] = {}
+    all_langs: set[str] = set()
+    square44_quals: set[str] = set()
+    square44_sizes_by_altform: dict[str, set[str]] = {"UNPLATED": set(), "LIGHTUNPLATED": set()}
+
+    def _walk_pri(elem: ET.Element, subtree_prefix: str) -> None:
+        tag = _pri_local_tag(elem)
+        if tag == "ResourceMapSubtree":
+            sub_name = elem.attrib.get("name", "").strip().replace("\\", "/").strip("/")
+            next_prefix = f"{subtree_prefix}/{sub_name}" if (subtree_prefix and sub_name) else (sub_name or subtree_prefix)
+            for child in elem:
+                _walk_pri(child, next_prefix)
+            return
+        if tag == "NamedResource":
+            name = elem.attrib.get("name", "").strip()
+            if not name:
+                return
+            norm_name = name.replace("\\", "/")
+            full_path = f"{subtree_prefix}/{norm_name}" if subtree_prefix else norm_name
+            leaf = norm_name.rsplit("/", 1)[-1]
+            is_square44 = leaf.lower() == "square44x44logo.png"
+            cand_count = 0
+            langs: set[str] = set()
+            for cand in elem:
+                if _pri_local_tag(cand) != "Candidate":
+                    continue
+                cand_count += 1
+                cand_ts: set[str] = set()
+                cand_alts: set[str] = set()
+                for k, v_clean in _extract_pri_candidate_qualifiers(cand, qualifier_sets):
+                    k_up = k.upper()
+                    if k_up == "LANGUAGE":
+                        v_low = v_clean.lower()
+                        langs.add(v_low)
+                        all_langs.add(v_low)
+                    elif k_up == "TARGETSIZE":
+                        cand_ts.add(v_clean)
+                    elif k_up in ("ALTERNATEFORM", "ALTFORM"):
+                        if is_square44:
+                            v_up = v_clean.upper()
+                            if v_up in ("UNPLATED", "LIGHTUNPLATED"):
+                                square44_quals.add(v_up)
+                                cand_alts.add(v_up)
+                if is_square44 and cand_ts and cand_alts:
+                    for alt in cand_alts:
+                        square44_sizes_by_altform[alt].update(cand_ts)
+            if cand_count > 0:
+                named_resources_with_cands.add(norm_name)
+                named_leaf_lower.add(leaf.lower())
+                lang_by_resource_path.setdefault((full_path, norm_name), set()).update(langs)
+            return
+        for child in elem:
+            _walk_pri(child, subtree_prefix)
+
+    _walk_pri(root, "")
+
+    missing_files = [
+        tok for tok in REQUIRED_PRI_FILES if tok.lower() not in named_leaf_lower
+    ]
+    if missing_files:
+        raise ValueError(f"resources.pri dump missing expected NamedResource entries: {missing_files}")
+
+    for alt in ("UNPLATED", "LIGHTUNPLATED"):
+        if alt not in square44_quals:
+            raise ValueError(f"resources.pri dump Square44x44Logo.png missing AlternateForm={alt}")
+        missing_ts = [sz for sz in REQUIRED_PRI_TARGET_SIZES if sz not in square44_sizes_by_altform[alt]]
+        if missing_ts:
+            raise ValueError(
+                f"resources.pri dump Square44x44Logo.png AlternateForm={alt} missing TargetSize candidates: {missing_ts}"
+            )
+
+    expected_lower = {tag.lower(): tag for tag in EXPECTED_MANIFEST_LANGUAGES}
+    expected_set = set(expected_lower)
+    missing_global = [orig for low, orig in sorted(expected_lower.items()) if low not in all_langs]
+    if missing_global:
+        present_count = len(expected_lower) - len(missing_global)
+        raise ValueError(
+            f"resources.pri dump language count mismatch ({present_count} != 35); missing: {missing_global}"
+        )
+
+    for key in REQUIRED_PRI_RESOURCE_KEYS:
+        key_candidates: list[tuple[int, int, set[str]]] = []
+        for (full_path, raw_norm), r_langs in lang_by_resource_path.items():
+            if raw_norm != key and not raw_norm.endswith(f"/{key}"):
+                continue
+            low_raw = raw_norm.lower()
+            low_full = full_path.lower()
+            is_resources_scope = (
+                low_raw == f"resources/{key.lower()}"
+                or low_full == f"resources/{key.lower()}"
+                or low_full.endswith(f"/resources/{key.lower()}")
+                or low_raw == key.lower()
+            )
+            priority = 2 if is_resources_scope else 1
+            coverage = len(r_langs & expected_set)
+            key_candidates.append((priority, coverage, r_langs))
+        if not key_candidates:
+            raise ValueError(f"resources.pri dump missing expected NamedResource key: {key}")
+        # Prefer complete Resources/{key} or bare {key} match, then highest coverage without unioning unrelated subtrees.
+        key_candidates.sort(key=lambda item: (item[1] == len(expected_set), item[0], item[1]), reverse=True)
+        key_langs = key_candidates[0][2]
+        missing_key = [orig for low, orig in sorted(expected_lower.items()) if low not in key_langs]
+        if missing_key:
+            raise ValueError(
+                f"resources.pri dump key {key!r} missing languages ({35 - len(missing_key)} != 35): {missing_key}"
+            )
 
 
-def smoke_test_ffi_dll(dll_path: Path) -> None:
+def smoke_test_ffi_dll(
+    dll_path: Path,
+    *,
+    expected_app_version: str = EXPECTED_APP_VERSION,
+    expected_msix_version: str = EXPECTED_MSIX_VERSION,
+) -> None:
     """Invoke live C ABI exports in a short-lived child subprocess."""
     subprocess.run(
         [
@@ -2401,9 +2584,9 @@ def smoke_test_ffi_dll(dll_path: Path) -> None:
             "-c",
             _SMOKE_TEST_CHILD_SCRIPT,
             str(dll_path),
-            EXPECTED_APP_VERSION,
+            expected_app_version,
             EXPECTED_CORE_VERSION,
-            EXPECTED_MSIX_VERSION,
+            expected_msix_version,
         ],
         check=True,
     )
@@ -2467,6 +2650,8 @@ def verify_msix_archive(
     pri_dump: Path | None = None,
     run_live_smoke: bool = True,
     require_live_smoke: bool = False,
+    expected_app_version: str | None = None,
+    expected_ffi_msix_version: str | None = None,
 ) -> dict[str, object]:
     """Deep-verify a single-architecture .msix package (from disk Path or in-memory bytes)."""
     if isinstance(source, Path):
@@ -2512,6 +2697,11 @@ def verify_msix_archive(
 
         if expect_signed and zf.getinfo("AppxSignature.p7x").file_size <= 0:
             raise ValueError(f"{label}: AppxSignature.p7x is empty")
+        if store_mode and not expect_signed and any(n.lower() == "appxsignature.p7x" for n in raw_names):
+            raise ValueError(
+                f"{label}: unexpected AppxSignature.p7x inside Store-mode unsigned package "
+                "(Microsoft Store signs Store submissions; do not upload self-signed packages)"
+            )
 
         asset_entries = {n for n in names if n.lower().startswith("assets/") and not n.endswith("/")}
         expected_asset_entries = {f"Assets/{name}" for name in EXPECTED_ASSETS}
@@ -2658,13 +2848,24 @@ def verify_msix_archive(
             if sys.platform == "win32":
                 host_arch = _python_host_arch()
                 if host_arch == arch:
+                    smoke_app_ver = expected_app_version or EXPECTED_APP_VERSION
+                    if expected_ffi_msix_version is not None:
+                        smoke_msix_ver = expected_ffi_msix_version
+                    elif store_mode and not allow_test_identity and expected_version is not None:
+                        smoke_msix_ver = expected_version
+                    else:
+                        smoke_msix_ver = EXPECTED_MSIX_VERSION
                     with tempfile.TemporaryDirectory(prefix="totaldrop-msix-smoke-") as tmp:
                         tmp_dir = Path(tmp)
                         ffi_path = tmp_dir / "totaldrop_windows_ffi.dll"
                         ext_path = tmp_dir / "totaldrop_explorer_ext.dll"
                         ffi_path.write_bytes(ffi_bytes)
                         ext_path.write_bytes(ext_bytes)
-                        smoke_test_ffi_dll(ffi_path)
+                        smoke_test_ffi_dll(
+                            ffi_path,
+                            expected_app_version=smoke_app_ver,
+                            expected_msix_version=smoke_msix_ver,
+                        )
                         smoke_test_explorer_ext_dll(ext_path)
                 elif require_live_smoke:
                     raise ValueError(
@@ -2705,6 +2906,8 @@ def verify_msixbundle_archive(
     allow_test_identity: bool,
     run_live_smoke: bool = True,
     require_live_smoke: bool = False,
+    expected_app_version: str | None = None,
+    expected_ffi_msix_version: str | None = None,
 ) -> dict[str, object]:
     """Deep-verify a unified dual-arch (x64 + arm64) .msixbundle archive."""
     if isinstance(source, Path):
@@ -2737,6 +2940,11 @@ def verify_msixbundle_archive(
             raise ValueError(f"{label}: .msixbundle missing required OPC entries: {missing}")
         if expect_signed and zf.getinfo("AppxSignature.p7x").file_size <= 0:
             raise ValueError(f"{label}: AppxSignature.p7x is empty")
+        if store_mode and not expect_signed and any(n.lower() == "appxsignature.p7x" for n in raw_names):
+            raise ValueError(
+                f"{label}: unexpected AppxSignature.p7x inside Store-mode unsigned bundle "
+                "(Microsoft Store signs Store submissions; do not upload self-signed bundles)"
+            )
 
         forbidden_bundle_exts = FORBIDDEN_KEY_EXTS + (".pdb", ".resw")
         bad_entries = [n for n in raw_names if n.lower().endswith(forbidden_bundle_exts)]
@@ -2886,6 +3094,8 @@ def verify_msixbundle_archive(
                 allow_test_identity=allow_test_identity,
                 run_live_smoke=run_live_smoke,
                 require_live_smoke=require_live_smoke,
+                expected_app_version=expected_app_version,
+                expected_ffi_msix_version=expected_ffi_msix_version,
             )
             if res["name"] != b_name:
                 raise ValueError(
@@ -2954,8 +3164,11 @@ def verify_msixupload_archive(
     store_mode: bool,
     allow_test_identity: bool,
     expected_bundle_path: Path | None = None,
+    verified_bundle_info: dict[str, object] | None = None,
     run_live_smoke: bool = True,
     require_live_smoke: bool = False,
+    expected_app_version: str | None = None,
+    expected_ffi_msix_version: str | None = None,
 ) -> dict[str, object]:
     """Deep-verify a Microsoft Store Partner Center .msixupload archive."""
     if not upload_path.is_file():
@@ -3001,6 +3214,7 @@ def verify_msixupload_archive(
         bundle_name = bundles[0]
         bundle_bytes = _read_zip_member(zf, bundle_name, label)
         bundle_sha = hashlib.sha256(bundle_bytes).hexdigest()
+        reuse_verified = False
         if expected_bundle_path is not None:
             disk_bytes = expected_bundle_path.read_bytes()
             disk_sha = hashlib.sha256(disk_bytes).hexdigest()
@@ -3012,17 +3226,24 @@ def verify_msixupload_archive(
                 raise ValueError(
                     f"{label}: embedded {bundle_name} SHA-256 ({bundle_sha}) != --bundle ({disk_sha})"
                 )
+            if verified_bundle_info is not None and verified_bundle_info.get("sha256") == bundle_sha:
+                reuse_verified = True
 
-        bundle_info = verify_msixbundle_archive(
-            bundle_bytes,
-            f"{label}/{bundle_name}",
-            expected_version=expected_version,
-            expect_signed=expect_signed,
-            store_mode=store_mode,
-            allow_test_identity=allow_test_identity,
-            run_live_smoke=run_live_smoke,
-            require_live_smoke=require_live_smoke,
-        )
+        if reuse_verified and verified_bundle_info is not None:
+            bundle_info = verified_bundle_info
+        else:
+            bundle_info = verify_msixbundle_archive(
+                bundle_bytes,
+                f"{label}/{bundle_name}",
+                expected_version=expected_version,
+                expect_signed=expect_signed,
+                store_mode=store_mode,
+                allow_test_identity=allow_test_identity,
+                run_live_smoke=run_live_smoke,
+                require_live_smoke=require_live_smoke,
+                expected_app_version=expected_app_version,
+                expected_ffi_msix_version=expected_ffi_msix_version,
+            )
 
         package_files: dict[str, str] = bundle_info["package_files"]  # type: ignore[assignment]
         expected_appxsyms = {f"{Path(pf).stem}.appxsym" for pf in package_files.values()}
@@ -3036,8 +3257,16 @@ def verify_msixupload_archive(
             )
 
         combined_pdbs: set[str] = set()
+        sym_hashes: dict[str, str] = {}
         for sym_name in sorted(appxsyms):
             sym_bytes = _read_zip_member(zf, sym_name, label)
+            sym_sha = hashlib.sha256(sym_bytes).hexdigest()
+            if sym_sha in sym_hashes:
+                raise ValueError(
+                    f"{label}: duplicate .appxsym archive SHA-256 ({sym_sha}) shared by "
+                    f"{sym_hashes[sym_sha]!r} and {sym_name!r}; x64 and arm64 symbol archives must be distinct"
+                )
+            sym_hashes[sym_sha] = sym_name
             sym_pdbs = _verify_appxsym_bytes(sym_bytes, f"{label}/{sym_name}")
             missing_pdbs = sorted(REQUIRED_SYMBOL_PDBS - sym_pdbs)
             if missing_pdbs:
@@ -3381,11 +3610,12 @@ def _make_synthetic_bundle(
 def _make_synthetic_appxsym(
     pdb_names: tuple[str, ...],
     extra_entries: list[tuple[str, bytes]] | None = None,
+    tag: bytes = b"",
 ) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for pdb in pdb_names:
-            zf.writestr(pdb, b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00")
+            zf.writestr(pdb, b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00" + tag)
         if extra_entries:
             for extra_name, extra_bytes in extra_entries:
                 zf.writestr(extra_name, extra_bytes)
@@ -3401,7 +3631,7 @@ def _make_synthetic_upload(entries: list[tuple[str, bytes]]) -> bytes:
 
 
 def run_self_test_bundle() -> int:
-    """Run 38 positive and negative pure-Python synthetic self-tests against the real verifier."""
+    """Run positive and negative pure-Python synthetic self-tests against the real verifier."""
     repo_root = Path(__file__).resolve().parent.parent
     x64_tpl = (repo_root / "target-x86_64" / "Package.x64.appxmanifest").read_text(encoding="utf-8")
     arm64_tpl = (repo_root / "target-arm64" / "Package.arm64.appxmanifest").read_text(encoding="utf-8")
@@ -3435,7 +3665,9 @@ def run_self_test_bundle() -> int:
                 ("arm64", store_ver, f"TotalDrop_{store_ver}_arm64.msix", arm64_ok),
             ],
         )
-        sym_ok = _make_synthetic_appxsym(all_pdbs)
+        sym_x64_ok = _make_synthetic_appxsym(all_pdbs, tag=b"x64")
+        sym_arm64_ok = _make_synthetic_appxsym(all_pdbs, tag=b"arm64")
+        sym_ok = sym_x64_ok
         bundle_ok_path = tmp_dir / f"TotalDrop-{store_ver}.msixbundle"
         bundle_ok_path.write_bytes(bundle_ok_bytes)
         upload_ok_path = tmp_dir / f"TotalDrop-{store_ver}.msixupload"
@@ -3443,8 +3675,8 @@ def run_self_test_bundle() -> int:
             _make_synthetic_upload(
                 [
                     (bundle_ok_path.name, bundle_ok_bytes),
-                    (f"TotalDrop_{store_ver}_x64.appxsym", sym_ok),
-                    (f"TotalDrop_{store_ver}_arm64.appxsym", sym_ok),
+                    (f"TotalDrop_{store_ver}_x64.appxsym", sym_x64_ok),
+                    (f"TotalDrop_{store_ver}_arm64.appxsym", sym_arm64_ok),
                 ]
             )
         )
@@ -6053,9 +6285,439 @@ def run_self_test_bundle() -> int:
                 "symbolic link",
             )
 
+        # Cases 39a..39e (Tier-5 C2-F4 / R2-N1): XML-parsed verify_pri_dump positive & negative checks.
+        def _build_pri_xml(
+            locales: list[str],
+            *,
+            unplated_sizes: tuple[str, ...] = REQUIRED_PRI_TARGET_SIZES,
+            lightunplated_sizes: tuple[str, ...] = REQUIRED_PRI_TARGET_SIZES,
+            use_qualifier_sets: bool = False,
+            xml_encoding: str = "UTF-8",
+        ) -> str:
+            qset_lines: list[str] = []
+            res_lines: list[str] = []
+            if use_qualifier_sets:
+                qidx = 0
+                lang_qidx: dict[str, int] = {}
+                for loc in locales:
+                    qset_lines.append(
+                        f'      <QualifierSet index="{qidx}"><Qualifier name="Language" value="{loc.upper()}" /></QualifierSet>'
+                    )
+                    lang_qidx[loc] = qidx
+                    qidx += 1
+                for key in REQUIRED_PRI_RESOURCE_KEYS:
+                    cands = "".join(
+                        f'<Candidate qualifierSet="{lang_qidx[loc]}" type="String"><Value>{key}-{loc}</Value></Candidate>'
+                        for loc in locales
+                    )
+                    res_lines.append(f'      <NamedResource name="{key}">{cands}</NamedResource>')
+                sq_cands: list[str] = []
+                for alt, sizes in (("UNPLATED", unplated_sizes), ("LIGHTUNPLATED", lightunplated_sizes)):
+                    for sz in sizes:
+                        qset_lines.append(
+                            f'      <QualifierSet index="{qidx}">'
+                            f'<Qualifier name="TargetSize" value="{sz}" />'
+                            f'<Qualifier name="AlternateForm" value="{alt}" /></QualifierSet>'
+                        )
+                        sq_cands.append(
+                            f'<Candidate qualifierSet="{qidx}" type="Path"><Value>Assets\\Square44x44Logo.{alt}.{sz}.png</Value></Candidate>'
+                        )
+                        qidx += 1
+                res_lines.append(f'      <NamedResource name="Assets\\Square44x44Logo.png">{"".join(sq_cands)}</NamedResource>')
+            else:
+                for key in REQUIRED_PRI_RESOURCE_KEYS:
+                    cands = "".join(
+                        f'<Candidate qualifiers="Language-{loc.upper()}" type="String"><Value>{key}-{loc}</Value></Candidate>'
+                        for loc in locales
+                    )
+                    res_lines.append(f'      <NamedResource name="{key}">{cands}</NamedResource>')
+                sq_cands = []
+                for alt, sizes in (("UNPLATED", unplated_sizes), ("LIGHTUNPLATED", lightunplated_sizes)):
+                    for sz in sizes:
+                        sq_cands.append(
+                            f'<Candidate qualifiers="TargetSize-{sz}, AlternateForm-{alt}" type="Path">'
+                            f"<Value>Assets\\Square44x44Logo.{alt}.{sz}.png</Value></Candidate>"
+                        )
+                res_lines.append(f'      <NamedResource name="Assets\\Square44x44Logo.png">{"".join(sq_cands)}</NamedResource>')
+
+            for fname in REQUIRED_PRI_FILES:
+                if fname == "Square44x44Logo.png":
+                    continue
+                res_lines.append(
+                    f'      <NamedResource name="{fname}"><Candidate type="Path"><Value>{fname}</Value></Candidate></NamedResource>'
+                )
+            dec_block = f"    <DecisionInfo>\n" + "\n".join(qset_lines) + "\n    </DecisionInfo>\n" if qset_lines else ""
+            return (
+                f'<?xml version="1.0" encoding="{xml_encoding}"?>\n'
+                "<PriInfo>\n"
+                '  <ResourceMap name="TotalDrop">\n'
+                + dec_block
+                + '    <ResourceMapSubtree name="Resources">\n'
+                + "\n".join(res_lines)
+                + "\n    </ResourceMapSubtree>\n"
+                "  </ResourceMap>\n"
+                "</PriInfo>\n"
+            )
+
+        all_35 = sorted(EXPECTED_MANIFEST_LANGUAGES)
+        pri_ok_inline = tmp_dir / "pri_39a_inline.xml"
+        pri_ok_inline.write_text(_build_pri_xml(all_35, use_qualifier_sets=False), encoding="utf-8")
+        verify_pri_dump(pri_ok_inline)
+        pri_ok_qset = tmp_dir / "pri_39a_qset.xml"
+        pri_ok_qset.write_text(_build_pri_xml(all_35, use_qualifier_sets=True), encoding="utf-8")
+        verify_pri_dump(pri_ok_qset)
+
+        # Case 39b: 34 locales missing 'sw' -> FAIL
+        pri_missing_sw = tmp_dir / "pri_39b_missing_sw.xml"
+        pri_missing_sw.write_text(
+            _build_pri_xml([loc for loc in all_35 if loc != "sw"]),
+            encoding="utf-8",
+        )
+        expect_fail("case-39b-pri-missing-sw", lambda: verify_pri_dump(pri_missing_sw), "sw")
+
+        # Case 39c: partial UNPLATED (256 only, missing 16/24/32/48) -> FAIL
+        pri_partial_unplated = tmp_dir / "pri_39c_partial_unplated.xml"
+        pri_partial_unplated.write_text(
+            _build_pri_xml(all_35, unplated_sizes=("256",)),
+            encoding="utf-8",
+        )
+        expect_fail(
+            "case-39c-pri-partial-unplated",
+            lambda: verify_pri_dump(pri_partial_unplated),
+            "AlternateForm=UNPLATED",
+        )
+
+        # Case 39d: XML comment-only spoof placing required tokens inside <!-- ... --> -> FAIL
+        pri_comment_spoof = tmp_dir / "pri_39d_comment_spoof.xml"
+        pri_comment_spoof.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            "<PriInfo>\n"
+            "  <!-- StoreLogo.png Square44x44Logo.png Square150x150Logo.png Wide310x150Logo.png "
+            'Square71x71Logo.png Square310x310Logo.png App.xbf MainWindow.xbf SendPage.xbf '
+            'ReceivePage.xbf SettingsPage.xbf UNPLATED LIGHTUNPLATED "EN" "TR" "AR" "JA" "ZH-HANS" "ZH-HANT" -->\n'
+            '  <ResourceMap name="TotalDrop" />\n'
+            "</PriInfo>\n",
+            encoding="utf-8",
+        )
+        expect_fail(
+            "case-39d-pri-comment-spoof",
+            lambda: verify_pri_dump(pri_comment_spoof),
+            "missing expected NamedResource entries",
+        )
+
+        # Case 39e (Tier-5 R2-N1): UTF-8 BOM and UTF-16LE MakePri.exe XML dumps pass when valid,
+        # and UTF-16LE still rejects missing locales.
+        pri_ok_utf8_bom = tmp_dir / "pri_39e_utf8_bom.xml"
+        pri_ok_utf8_bom.write_bytes(
+            b"\xef\xbb\xbf"
+            + _build_pri_xml(all_35, use_qualifier_sets=False, xml_encoding="utf-8").encode("utf-8")
+        )
+        verify_pri_dump(pri_ok_utf8_bom)
+
+        pri_ok_utf16le = tmp_dir / "pri_39e_utf16le.xml"
+        pri_utf16le_bytes = (
+            b"\xff\xfe"
+            + _build_pri_xml(all_35, use_qualifier_sets=False, xml_encoding="utf-16").encode("utf-16-le")
+        )
+        pri_ok_utf16le.write_bytes(pri_utf16le_bytes)
+        try:
+            pri_utf16le_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        else:
+            raise AssertionError("case-39e-pri-utf16le: UTF-16LE fixture unexpectedly decoded as UTF-8")
+        verify_pri_dump(pri_ok_utf16le)
+
+        pri_bad_utf16le = tmp_dir / "pri_39e_utf16le_missing_sw.xml"
+        pri_bad_utf16le.write_bytes(
+            b"\xff\xfe"
+            + _build_pri_xml(
+                [loc for loc in all_35 if loc != "sw"],
+                use_qualifier_sets=False,
+                xml_encoding="utf-16",
+            ).encode("utf-16-le")
+        )
+        expect_fail("case-39e-pri-utf16le-missing-sw", lambda: verify_pri_dump(pri_bad_utf16le), "sw")
+
+        # Case 39f (Tier-5 R2-C2-F5): Unrelated NamedResource matching substring "square44x44logo"
+        # must NOT satisfy Square44x44Logo.png's mandatory 5x2 UNPLATED/LIGHTUNPLATED matrix.
+        pri_sq44_spoof = tmp_dir / "pri_39f_sq44_substring_spoof.xml"
+        spoof_res: list[str] = []
+        for key in REQUIRED_PRI_RESOURCE_KEYS:
+            cands = "".join(
+                f'<Candidate qualifiers="Language-{loc.upper()}" type="String"><Value>{key}-{loc}</Value></Candidate>'
+                for loc in all_35
+            )
+            spoof_res.append(f'      <NamedResource name="{key}">{cands}</NamedResource>')
+        spoof_res.append(
+            '      <NamedResource name="Assets\\Square44x44Logo.png">'
+            + "".join(
+                f'<Candidate qualifiers="Scale-{sc}" type="Path"><Value>Assets\\Square44x44Logo.scale-{sc}.png</Value></Candidate>'
+                for sc in ("100", "125", "150", "200", "400")
+            )
+            + "</NamedResource>"
+        )
+        fake_cands = "".join(
+            f'<Candidate qualifiers="TargetSize-{sz}, AlternateForm-{alt}" type="Path"><Value>junk.txt</Value></Candidate>'
+            for alt in ("UNPLATED", "LIGHTUNPLATED")
+            for sz in REQUIRED_PRI_TARGET_SIZES
+        )
+        spoof_res.append(f'      <NamedResource name="FakeSquare44x44LogoJunk.txt">{fake_cands}</NamedResource>')
+        for fname in REQUIRED_PRI_FILES:
+            if fname == "Square44x44Logo.png":
+                continue
+            spoof_res.append(
+                f'      <NamedResource name="{fname}"><Candidate type="Path"><Value>{fname}</Value></Candidate></NamedResource>'
+            )
+        pri_sq44_spoof.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<PriInfo><ResourceMap name="TotalDrop"><ResourceMapSubtree name="Resources">\n'
+            + "\n".join(spoof_res)
+            + "\n</ResourceMapSubtree></ResourceMap></PriInfo>\n",
+            encoding="utf-8",
+        )
+        expect_fail(
+            "case-39f-pri-sq44-substring-spoof",
+            lambda: verify_pri_dump(pri_sq44_spoof),
+            "AlternateForm=UNPLATED",
+        )
+
+        # Case 39g (Tier-5 R2-C2-F5): Child <Qualifier> elements AND combined inline qualifiers= + qualifierSet= PASS.
+        pri_child_qual = tmp_dir / "pri_39g_child_qualifier.xml"
+        child_res: list[str] = []
+        for key in REQUIRED_PRI_RESOURCE_KEYS:
+            cands = "".join(
+                f'<Candidate type="String"><Qualifier name="Language" value="{loc.upper()}" /><Value>{key}-{loc}</Value></Candidate>'
+                for loc in all_35
+            )
+            child_res.append(f'      <NamedResource name="{key}">{cands}</NamedResource>')
+        child_sq = "".join(
+            f'<Candidate type="Path"><Qualifier name="TargetSize" value="{sz}" />'
+            f'<Qualifier name="AlternateForm" value="{alt}" /><Value>Assets\\sq.png</Value></Candidate>'
+            for alt in ("UNPLATED", "LIGHTUNPLATED")
+            for sz in REQUIRED_PRI_TARGET_SIZES
+        )
+        child_res.append(f'      <NamedResource name="Assets\\Square44x44Logo.png">{child_sq}</NamedResource>')
+        for fname in REQUIRED_PRI_FILES:
+            if fname != "Square44x44Logo.png":
+                child_res.append(
+                    f'      <NamedResource name="{fname}"><Candidate type="Path"><Value>{fname}</Value></Candidate></NamedResource>'
+                )
+        pri_child_qual.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<PriInfo><ResourceMap name="TotalDrop"><ResourceMapSubtree name="Resources">\n'
+            + "\n".join(child_res)
+            + "\n</ResourceMapSubtree></ResourceMap></PriInfo>\n",
+            encoding="utf-8",
+        )
+        verify_pri_dump(pri_child_qual)
+
+        pri_split_qset = tmp_dir / "pri_39g_split_inline_qset.xml"
+        split_res: list[str] = []
+        for key in REQUIRED_PRI_RESOURCE_KEYS:
+            cands = "".join(
+                f'<Candidate qualifiers="Language-{loc.upper()}" type="String"><Value>{key}-{loc}</Value></Candidate>'
+                for loc in all_35
+            )
+            split_res.append(f'      <NamedResource name="{key}">{cands}</NamedResource>')
+        split_sq = "".join(
+            f'<Candidate qualifiers="TargetSize-{sz}" qualifierSet="{qidx}" type="Path"><Value>Assets\\sq.png</Value></Candidate>'
+            for qidx, _alt in (("90", "UNPLATED"), ("91", "LIGHTUNPLATED"))
+            for sz in REQUIRED_PRI_TARGET_SIZES
+        )
+        split_res.append(f'      <NamedResource name="Assets\\Square44x44Logo.png">{split_sq}</NamedResource>')
+        for fname in REQUIRED_PRI_FILES:
+            if fname != "Square44x44Logo.png":
+                split_res.append(
+                    f'      <NamedResource name="{fname}"><Candidate type="Path"><Value>{fname}</Value></Candidate></NamedResource>'
+                )
+        pri_split_qset.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<PriInfo><ResourceMap name="TotalDrop"><DecisionInfo>'
+            '<QualifierSet index="90"><Qualifier name="AlternateForm" value="UNPLATED" /></QualifierSet>'
+            '<QualifierSet index="91"><Qualifier name="AlternateForm" value="LIGHTUNPLATED" /></QualifierSet>'
+            '</DecisionInfo><ResourceMapSubtree name="Resources">\n'
+            + "\n".join(split_res)
+            + "\n</ResourceMapSubtree></ResourceMap></PriInfo>\n",
+            encoding="utf-8",
+        )
+        verify_pri_dump(pri_split_qset)
+
+        # Case 39h (Tier-5 R2-C2-F5): Multi-subtree Other/appTagline (1 lang) before Resources/appTagline (35 langs) PASSES,
+        # while splitting 17+18 languages across unrelated subtrees (neither complete) FAILS.
+        pri_multi_sub_ok = tmp_dir / "pri_39h_multisub_ok.xml"
+        pri_multi_sub_ok.write_text(
+            _build_pri_xml(all_35, use_qualifier_sets=False).replace(
+                '<NamedResource name="appTagline">',
+                '<NamedResource name="Other/appTagline"><Candidate qualifiers="Language-EN" type="String"><Value>x</Value></Candidate></NamedResource>\n'
+                '      <NamedResource name="Resources/appTagline">',
+                1,
+            ),
+            encoding="utf-8",
+        )
+        verify_pri_dump(pri_multi_sub_ok)
+
+        pri_multi_sub_split = tmp_dir / "pri_39h_multisub_split.xml"
+        first_half = "".join(
+            f'<Candidate qualifiers="Language-{loc.upper()}" type="String"><Value>a-{loc}</Value></Candidate>'
+            for loc in all_35[:17]
+        )
+        second_half = "".join(
+            f'<Candidate qualifiers="Language-{loc.upper()}" type="String"><Value>b-{loc}</Value></Candidate>'
+            for loc in all_35[17:]
+        )
+        base_xml_for_split = _build_pri_xml(all_35, use_qualifier_sets=False)
+        mut_split_xml = re.sub(
+            r'<NamedResource name="appTagline">.*?</NamedResource>',
+            f'<NamedResource name="Other/appTagline">{first_half}</NamedResource>\n'
+            f'      <NamedResource name="Resources/appTagline">{second_half}</NamedResource>',
+            base_xml_for_split,
+            count=1,
+            flags=re.DOTALL,
+        )
+        assert mut_split_xml != base_xml_for_split
+        pri_multi_sub_split.write_text(mut_split_xml, encoding="utf-8")
+        expect_fail(
+            "case-39h-pri-multisub-split-incomplete",
+            lambda: verify_pri_dump(pri_multi_sub_split),
+            "18 != 35",
+        )
+
+        # Case 39i: Real Windows SDK MakePri.exe dump /dt detailed format places
+        # <QualifierSet index="..."><Qualifier name="..." value="..." .../></QualifierSet>
+        # directly inside <Candidate>. Verify both valid (PASS) and missing-UNPLATED (FAIL).
+        pri_detailed_ok = tmp_dir / "pri_39i_detailed_nested_qset_ok.xml"
+        det_res_lines: list[str] = []
+        for key in REQUIRED_PRI_RESOURCE_KEYS:
+            cands = "".join(
+                f'<Candidate type="String"><QualifierSet index="{idx + 1}">'
+                f'<Qualifier name="Language" value="{loc.upper()}" priority="900" scoreAsDefault="1.0" index="1"/>'
+                f"</QualifierSet><Value>{key}-{loc}</Value></Candidate>"
+                for idx, loc in enumerate(all_35)
+            )
+            det_res_lines.append(f'      <NamedResource name="{key}">{cands}</NamedResource>')
+        det_file_lines: list[str] = []
+        for fname in REQUIRED_PRI_FILES:
+            if fname == "Square44x44Logo.png":
+                sq_cands = [
+                    f'<Candidate type="Path"><QualifierSet index="100"><Qualifier name="Scale" value="{sc}" priority="500" scoreAsDefault="0.0" index="1"/></QualifierSet>'
+                    f"<Value>Assets\\Square44x44Logo.scale-{sc}.png</Value></Candidate>"
+                    for sc in ("100", "125", "150", "200", "400")
+                ]
+                for alt in ("UNPLATED", "LIGHTUNPLATED"):
+                    for ts in REQUIRED_PRI_TARGET_SIZES:
+                        sq_cands.append(
+                            f'<Candidate type="Path"><QualifierSet index="200">'
+                            f'<Qualifier name="TargetSize" value="{ts}" priority="500" scoreAsDefault="0.0" index="1"/>'
+                            f'<Qualifier name="AlternateForm" value="{alt}" priority="500" scoreAsDefault="0.0" index="2"/>'
+                            f"</QualifierSet><Value>Assets\\Square44x44Logo.targetsize-{ts}_altform-{alt.lower()}.png</Value></Candidate>"
+                        )
+                det_file_lines.append(
+                    f'        <NamedResource name="{fname}">{"".join(sq_cands)}</NamedResource>'
+                )
+            else:
+                det_file_lines.append(
+                    f'        <NamedResource name="{fname}"><Candidate type="Path"><Value>{fname}</Value></Candidate></NamedResource>'
+                )
+        detailed_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<PriInfo><ResourceMap name="TotalDrop.TotalDrop">\n'
+            '  <ResourceMapSubtree name="Files">\n'
+            '    <ResourceMapSubtree name="Assets">\n'
+            + "\n".join(det_file_lines)
+            + "\n    </ResourceMapSubtree>\n  </ResourceMapSubtree>\n"
+            '  <ResourceMapSubtree name="Resources">\n'
+            + "\n".join(det_res_lines)
+            + "\n  </ResourceMapSubtree>\n</ResourceMap></PriInfo>\n"
+        )
+        pri_detailed_ok.write_text(detailed_xml, encoding="utf-8")
+        verify_pri_dump(pri_detailed_ok)
+
+        pri_detailed_bad = tmp_dir / "pri_39i_detailed_missing_unplated.xml"
+        pri_detailed_bad.write_text(
+            detailed_xml.replace('value="UNPLATED"', 'value="PLATED"'),
+            encoding="utf-8",
+        )
+        expect_fail(
+            "case-39i-pri-detailed-missing-unplated",
+            lambda: verify_pri_dump(pri_detailed_bad),
+            "AlternateForm=UNPLATED",
+        )
+
+        # Case 40: Identical x64 and arm64 .appxsym archives inside .msixupload must be rejected.
+        dup_sym_upload = tmp_dir / "40-dup-sym.msixupload"
+        dup_sym_upload.write_bytes(
+            _make_synthetic_upload(
+                [
+                    (bundle_ok_path.name, bundle_ok_bytes),
+                    (f"TotalDrop_{store_ver}_x64.appxsym", sym_x64_ok),
+                    (f"TotalDrop_{store_ver}_arm64.appxsym", sym_x64_ok),
+                ]
+            )
+        )
+        expect_fail(
+            "case-40-duplicate-appxsym-sha256",
+            lambda: verify_msixupload_archive(
+                dup_sym_upload,
+                expected_version=store_ver,
+                expect_signed=False,
+                store_mode=True,
+                allow_test_identity=False,
+                run_live_smoke=False,
+            ),
+            "duplicate .appxsym archive SHA-256",
+        )
+
+        # Case 41a/41b: Store-mode unsigned .msix and .msixbundle must reject stray AppxSignature.p7x.
+        signed_x64_store = _make_synthetic_msix(
+            x64_tpl,
+            arch="x64",
+            name=store_name,
+            publisher=store_pub,
+            version=store_ver,
+            extra_entries=[("AppxSignature.p7x", b"PKCX")],
+        )
+        expect_fail(
+            "case-41a-store-mode-stray-msix-signature",
+            lambda: verify_msix_archive(
+                signed_x64_store,
+                "41a-signed.msix",
+                arch="x64",
+                expected_version=store_ver,
+                expect_signed=False,
+                store_mode=True,
+                allow_test_identity=False,
+                run_live_smoke=False,
+            ),
+            "unexpected AppxSignature.p7x",
+        )
+        signed_bundle_store = _make_synthetic_bundle(
+            name=store_name,
+            publisher=store_pub,
+            version=store_ver,
+            packages=[
+                ("x64", store_ver, f"TotalDrop_{store_ver}_x64.msix", x64_ok),
+                ("arm64", store_ver, f"TotalDrop_{store_ver}_arm64.msix", arm64_ok),
+            ],
+            extra_entries=[("AppxSignature.p7x", b"PKCX")],
+        )
+        expect_fail(
+            "case-41b-store-mode-stray-bundle-signature",
+            lambda: verify_msixbundle_archive(
+                signed_bundle_store,
+                "41b-signed.msixbundle",
+                expected_version=store_ver,
+                expect_signed=False,
+                store_mode=True,
+                allow_test_identity=False,
+                run_live_smoke=False,
+            ),
+            "unexpected AppxSignature.p7x",
+        )
+
     print(
-        "self-test-bundle OK: 38/38 checks passed "
-        "(29/29 baseline + 9/9 hardened positive & negative bundle/msixupload/store-mode checks)."
+        "self-test-bundle OK: 50/50 checks passed "
+        "(29/29 baseline + 21/21 hardened positive & negative bundle/msixupload/store-mode/PRI checks)."
     )
     return 0
 
@@ -6074,6 +6736,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--arch", choices=("x64", "arm64"), default="x64")
     parser.add_argument("--expected-version", default=None)
+    parser.add_argument(
+        "--expected-app-version",
+        default=None,
+        help="Expected app_version returned by totaldrop_win_version_json() during live FFI smoke test.",
+    )
+    parser.add_argument(
+        "--expected-ffi-msix-version",
+        default=None,
+        help="Override expected msix_version returned by totaldrop_win_version_json() during live FFI smoke test.",
+    )
     parser.add_argument(
         "--expect-signed",
         action="store_true",
@@ -6123,6 +6795,8 @@ def main(argv: list[str] | None = None) -> int:
                 allow_test_identity=args.allow_test_identity,
                 pri_dump=args.pri_dump,
                 require_live_smoke=args.require_live_smoke,
+                expected_app_version=args.expected_app_version,
+                expected_ffi_msix_version=args.expected_ffi_msix_version,
             )
             cet_note = " + CET_COMPAT" if args.arch == "x64" else ""
             print(
@@ -6133,6 +6807,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"COM/Toast/Firewall manifest + Native AOT verified)."
             )
 
+        b_res: dict[str, object] | None = None
         if args.bundle is not None:
             b_res = verify_msixbundle_archive(
                 args.bundle,
@@ -6142,6 +6817,8 @@ def main(argv: list[str] | None = None) -> int:
                 store_mode=args.store_mode,
                 allow_test_identity=args.allow_test_identity,
                 require_live_smoke=args.require_live_smoke,
+                expected_app_version=args.expected_app_version,
+                expected_ffi_msix_version=args.expected_ffi_msix_version,
             )
             print(
                 f"msixbundle verify OK: {args.bundle.name} ({b_res['size_bytes']} bytes, "
@@ -6157,7 +6834,10 @@ def main(argv: list[str] | None = None) -> int:
                 store_mode=args.store_mode,
                 allow_test_identity=args.allow_test_identity,
                 expected_bundle_path=args.bundle,
+                verified_bundle_info=b_res,
                 require_live_smoke=args.require_live_smoke,
+                expected_app_version=args.expected_app_version,
+                expected_ffi_msix_version=args.expected_ffi_msix_version,
             )
             b_info = u_res["bundle_info"]
             print(

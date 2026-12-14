@@ -141,10 +141,12 @@ STORE_LANGUAGE_ALLOWLIST: dict[str, str] = {
 AUTONYMS: dict[str, str] = {tag: autonym for tag, _, autonym in CANONICAL_STORE_LOCALES}
 RTL_LOCALES: frozenset[str] = frozenset({"ar", "fa", "he", "ur"})
 
-# Explicit Windows-safe ARB key allowlist (zero Linux/Android/non-Windows leakage, zero critical security keys).
+# Explicit Windows-safe ARB key allowlist (zero Linux/Android/non-Windows leakage, zero unshipped QR claims, zero critical security keys).
 DESCRIPTION_ARB_KEYS: tuple[str, ...] = (
     "appTagline",
-    "metainfoAbout",
+    "desktopComment",
+    "homeFooter",
+    "sameNetworkNote",
     "settingsPrivacyBody",
     "settingsWordsEnglish",
     "settingsAboutBody",
@@ -166,7 +168,7 @@ RELEASE_NOTES_ARB_KEYS: tuple[str, ...] = (
     "settingsAboutBody",
 )
 ALLOWED_STORE_ARB_KEYS: frozenset[str] = frozenset(
-    {"desktopComment", "desktopKeywords", "desktopGenericName"}
+    {"desktopComment", "desktopKeywords", "desktopGenericName", "settingsServer"}
     | set(DESCRIPTION_ARB_KEYS)
     | set(FEATURE_ARB_KEYS)
     | set(RELEASE_NOTES_ARB_KEYS)
@@ -189,6 +191,7 @@ PROHIBITED_WORD_TERMS: tuple[str, ...] = (
     "Nautilus",
     "registered trademark",
     "AppContainer",
+    "QR",
 )
 PROHIBITED_WORD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (term, re.compile(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", re.IGNORECASE))
@@ -535,6 +538,9 @@ def inspect_png(path: Path, rel_label: str) -> tuple[dict[str, Any] | None, str 
 def _is_unsafe_screenshot_rel_path(rel_file: str) -> bool:
     return (
         rel_file != rel_file.strip()
+        or rel_file.startswith(CSV_FORMULA_PREFIXES)
+        or ";" in rel_file
+        or "," in rel_file
         or any(
             is_forbidden_char(ch, allow_newline=False) or ch in ("\u200C", "\u200D", "\u200E", "\u200F")
             for ch in rel_file
@@ -549,6 +555,7 @@ def _is_unsafe_screenshot_rel_path(rel_file: str) -> bool:
             or part != part.strip()
             or part.startswith(".")
             or part.endswith(".")
+            or part.startswith(CSV_FORMULA_PREFIXES)
             for part in rel_file.split("/")
         )
     )
@@ -710,7 +717,14 @@ def generate_document(
         reviewed = True if tag == TEMPLATE_LOCALE else bool(languages_meta.get(tag, {}).get("reviewed", False))
         short_desc = strings["desktopComment"].strip()
         description = "\n\n".join(strings[k].strip() for k in DESCRIPTION_ARB_KEYS)
-        features = [strings[k].strip() for k in FEATURE_ARB_KEYS]
+        features = []
+        for key in FEATURE_ARB_KEYS:
+            val = strings[key].strip()
+            if key == "settingsServerHelp":
+                prefixed = f"{strings['settingsServer'].strip()}: {val}"
+                if len(prefixed) <= MAX_FEATURE_LENGTH:
+                    val = prefixed
+            features.append(val)
         search_terms = build_search_terms(strings)
         release_notes = "\n".join(strings[k].strip() for k in RELEASE_NOTES_ARB_KEYS)
         screenshots = list(screenshots_by_locale.get(tag, [])) if screenshots_by_locale is not None else []
@@ -843,15 +857,19 @@ def _check_text_hygiene(
                 f"locale {locale} {field}: leaks forbidden non-Windows ARB string from key {fk!r}"
             )
 
-    first_non_nl = text.lstrip("\n") if allow_newline else text
-    if text and (
-        text[0] in CSV_FORMULA_PREFIXES
-        or (first_non_nl and first_non_nl[0] in CSV_FORMULA_PREFIXES)
-    ):
-        bad_prefix = text[0] if text[0] in CSV_FORMULA_PREFIXES else first_non_nl[0]
+    stripped_leading = text.lstrip()
+    if stripped_leading and stripped_leading[0] in CSV_FORMULA_PREFIXES:
         errors.append(
-            f"locale {locale} {field}: starts with spreadsheet formula-injection prefix {bad_prefix!r}"
+            f"locale {locale} {field}: starts with spreadsheet formula-injection prefix {stripped_leading[0]!r}"
         )
+    elif allow_newline:
+        for line in text.splitlines():
+            line_stripped = line.lstrip(" \t")
+            if line_stripped and line_stripped[0] in CSV_FORMULA_PREFIXES:
+                errors.append(
+                    f"locale {locale} {field}: line starts with spreadsheet formula-injection prefix {line_stripped[0]!r}"
+                )
+                break
 
 
 def validate_document(

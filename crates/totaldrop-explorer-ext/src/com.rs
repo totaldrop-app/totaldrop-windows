@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Win32 COM server (`DllMain`, `DllGetClassObject`, `DllCanUnloadNow`,
 //! `IClassFactory`, and stateless `IExplorerCommand`) for Windows 11 File
@@ -17,29 +17,38 @@ use totaldrop_windows_bridge::activation::{
 };
 use windows_sys::Win32::Foundation::{
     CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, CloseHandle, E_FAIL, E_INVALIDARG,
-    E_NOINTERFACE, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, ERROR_PIPE_BUSY, GENERIC_WRITE,
-    GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE, S_FALSE, S_OK,
+    E_NOINTERFACE, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
+    ERROR_SUCCESS, GENERIC_WRITE, GetLastError, HANDLE, HLOCAL, HMODULE, INVALID_HANDLE_VALUE,
+    LocalFree, S_FALSE, S_OK, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Globalization::{
     GetThreadPreferredUILanguages, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME,
     MUI_MERGE_SYSTEM_FALLBACK, MUI_MERGE_USER_FALLBACK,
 };
+use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+use windows_sys::Win32::Security::{
+    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FlushFileBuffers, OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
-    WriteFile,
+    CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, READ_CONTROL, SECURITY_IDENTIFICATION,
+    SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows_sys::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
     GetModuleFileNameW, GetModuleHandleExW,
 };
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+use windows_sys::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, GetCurrentProcessId, PROCESS_INFORMATION, STARTUPINFOW, Sleep,
+    CreateEventW, CreateProcessW, GetCurrentProcess, GetCurrentProcessId, OpenProcessToken,
+    PROCESS_INFORMATION, STARTUPINFOW, Sleep, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN, SIGDN_FILESYSPATH};
+use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows_sys::core::{BOOL, GUID, HRESULT, IID_IUnknown, IUnknown_Vtbl, PCWSTR, PWSTR};
 
 use crate::{
@@ -66,7 +75,11 @@ pub const IID_ISHELL_ITEM_ARRAY: GUID = GUID::from_u128(0xb63e_a76d_1f85_456f_a1
 pub const IID_ISHELL_ITEM: GUID = GUID::from_u128(0x4382_6d1e_e718_42ee_bc55_a1e2_61c3_7bfe);
 
 static MODULE_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static MODULE_REF_COUNT: AtomicU32 = AtomicU32::new(0);
+// Track live COM object instances separately from `IClassFactory::LockServer`
+// locks so unbalanced `LockServer(FALSE)` calls can never decrement live object
+// counts and trigger premature DLL unload (UAF in `dllhost.exe`).
+static LIVE_OBJECT_COUNT: AtomicU32 = AtomicU32::new(0);
+static SERVER_LOCK_COUNT: AtomicU32 = AtomicU32::new(0);
 
 /// Compares two Win32 [`GUID`] values for byte-for-byte equality.
 #[must_use]
@@ -86,14 +99,40 @@ fn saturating_add_ref(counter: &AtomicU32) -> u32 {
     }
 }
 
-fn increment_module_ref() {
-    let _ = saturating_add_ref(&MODULE_REF_COUNT);
+/// Decrements a COM reference count unless it is already `0` (preventing
+/// underflow) or saturated at `u32::MAX` (immortal-on-overflow semantics).
+///
+/// Returns `(should_drop, new_ref_count)`.
+fn saturating_release_ref(counter: &AtomicU32) -> (bool, u32) {
+    match counter.try_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+        if cur == u32::MAX {
+            None
+        } else {
+            cur.checked_sub(1)
+        }
+    }) {
+        Ok(prev) => {
+            let new_count = prev.saturating_sub(1);
+            (new_count == 0, new_count)
+        }
+        Err(cur) => (false, cur),
+    }
 }
 
-fn decrement_module_ref() {
-    let _ = MODULE_REF_COUNT.try_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-        cur.checked_sub(1)
-    });
+fn increment_live_object() {
+    let _ = saturating_add_ref(&LIVE_OBJECT_COUNT);
+}
+
+fn decrement_live_object() {
+    let _ = saturating_release_ref(&LIVE_OBJECT_COUNT);
+}
+
+fn increment_server_lock() {
+    let _ = saturating_add_ref(&SERVER_LOCK_COUNT);
+}
+
+fn decrement_server_lock() {
+    let _ = saturating_release_ref(&SERVER_LOCK_COUNT);
 }
 
 fn guard_hresult<F>(f: F) -> HRESULT
@@ -316,17 +355,18 @@ static CLASS_FACTORY_VTBL: IClassFactoryVtbl = IClassFactoryVtbl {
 
 impl TotalDropClassFactory {
     fn new_raw() -> *mut Self {
-        increment_module_ref();
-        Box::into_raw(Box::new(Self {
+        let raw = Box::into_raw(Box::new(Self {
             _vtbl: &CLASS_FACTORY_VTBL,
             ref_count: AtomicU32::new(1),
-        }))
+        }));
+        increment_live_object();
+        raw
     }
 }
 
 impl Drop for TotalDropClassFactory {
     fn drop(&mut self) {
-        decrement_module_ref();
+        decrement_live_object();
     }
 }
 
@@ -373,19 +413,16 @@ unsafe extern "system" fn factory_release(this: *mut c_void) -> u32 {
     }
     let ptr_typed = this.cast::<TotalDropClassFactory>();
     // SAFETY: `ptr_typed` points to a live `TotalDropClassFactory`.
-    let prev = unsafe { &*ptr_typed }
-        .ref_count
-        .fetch_sub(1, Ordering::AcqRel);
-    if prev == 1 {
+    let ref_count = unsafe { &(*ptr_typed).ref_count };
+    let (should_drop, new_count) = saturating_release_ref(ref_count);
+    if should_drop {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: Reference count reached zero; this is the final owner.
             let owned = unsafe { Box::from_raw(ptr_typed) };
             drop(owned);
         }));
-        0
-    } else {
-        prev.saturating_sub(1)
     }
+    new_count
 }
 
 unsafe extern "system" fn factory_create_instance(
@@ -421,9 +458,9 @@ unsafe extern "system" fn factory_create_instance(
 unsafe extern "system" fn factory_lock_server(_this: *mut c_void, f_lock: BOOL) -> HRESULT {
     guard_hresult(|| {
         if f_lock != 0 {
-            increment_module_ref();
+            increment_server_lock();
         } else {
-            decrement_module_ref();
+            decrement_server_lock();
         }
         S_OK
     })
@@ -457,17 +494,18 @@ static EXPLORER_COMMAND_VTBL: IExplorerCommandVtbl = IExplorerCommandVtbl {
 
 impl TotalDropExplorerCommand {
     fn new_raw() -> *mut Self {
-        increment_module_ref();
-        Box::into_raw(Box::new(Self {
+        let raw = Box::into_raw(Box::new(Self {
             _vtbl: &EXPLORER_COMMAND_VTBL,
             ref_count: AtomicU32::new(1),
-        }))
+        }));
+        increment_live_object();
+        raw
     }
 }
 
 impl Drop for TotalDropExplorerCommand {
     fn drop(&mut self) {
-        decrement_module_ref();
+        decrement_live_object();
     }
 }
 
@@ -514,19 +552,16 @@ unsafe extern "system" fn cmd_release(this: *mut c_void) -> u32 {
     }
     let ptr_typed = this.cast::<TotalDropExplorerCommand>();
     // SAFETY: `ptr_typed` points to a live `TotalDropExplorerCommand`.
-    let prev = unsafe { &*ptr_typed }
-        .ref_count
-        .fetch_sub(1, Ordering::AcqRel);
-    if prev == 1 {
+    let ref_count = unsafe { &(*ptr_typed).ref_count };
+    let (should_drop, new_count) = saturating_release_ref(ref_count);
+    if should_drop {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: Reference count reached zero; this is the final owner.
             let owned = unsafe { Box::from_raw(ptr_typed) };
             drop(owned);
         }));
-        0
-    } else {
-        prev.saturating_sub(1)
     }
+    new_count
 }
 
 unsafe extern "system" fn cmd_get_title(
@@ -678,11 +713,14 @@ unsafe extern "system" fn cmd_invoke(
             Err(_) => return E_FAIL,
         };
 
-        let session_id = current_windows_session_id(pid);
+        let Some(session_id) = current_windows_session_id(pid) else {
+            return E_FAIL;
+        };
         let pipe_path = session_named_pipe_path(session_id);
+        const WARM_PIPE_TIMEOUT: Duration = Duration::from_secs(2);
 
         // 1. Warm single-instance Named Pipe handoff first.
-        if try_send_ipc_frame_once(&pipe_path, &ipc_frame, true) {
+        if try_send_ipc_frame_once(&pipe_path, &ipc_frame, true, WARM_PIPE_TIMEOUT) {
             return S_OK;
         }
 
@@ -725,7 +763,11 @@ unsafe extern "system" fn cmd_invoke(
                 const COLD_START_PIPE_TIMEOUT: Duration = Duration::from_secs(5);
                 let started = Instant::now();
                 loop {
-                    if try_send_ipc_frame_once(&target_pipe, &planned_frame, true) {
+                    let remaining = COLD_START_PIPE_TIMEOUT.saturating_sub(started.elapsed());
+                    if remaining.is_zero() {
+                        return E_FAIL;
+                    }
+                    if try_send_ipc_frame_once(&target_pipe, &planned_frame, true, remaining) {
                         return S_OK;
                     }
                     if started.elapsed() >= COLD_START_PIPE_TIMEOUT {
@@ -755,10 +797,11 @@ unsafe extern "system" fn cmd_enum_sub_commands(
     pp_enum: *mut *mut c_void,
 ) -> HRESULT {
     guard_hresult(|| {
-        if !pp_enum.is_null() {
-            // SAFETY: Caller passed a valid writable `pp_enum` out-pointer.
-            unsafe { *pp_enum = ptr::null_mut() };
+        if pp_enum.is_null() {
+            return E_POINTER;
         }
+        // SAFETY: Caller passed a valid writable `pp_enum` out-pointer.
+        unsafe { *pp_enum = ptr::null_mut() };
         E_NOTIMPL
     })
 }
@@ -802,10 +845,11 @@ fn read_co_task_mem_wstr_and_free(pwstr: PWSTR) -> Option<String> {
     }
     // SAFETY: `pwstr` contains `len` valid `u16` code units prior to the NUL terminator.
     let slice = unsafe { std::slice::from_raw_parts(pwstr, len) };
-    let decoded = String::from_utf16_lossy(slice);
+    // Reject unpaired UTF-16 surrogates strictly rather than silently mutating to U+FFFD.
+    let decoded = String::from_utf16(slice).ok();
     // SAFETY: `pwstr` was allocated by COM (`IShellItem::GetDisplayName`) and must be freed once.
     unsafe { CoTaskMemFree(pwstr.cast()) };
-    Some(decoded)
+    decoded
 }
 
 fn query_mui_languages_with(
@@ -884,7 +928,7 @@ fn resolve_current_module_path() -> Option<String> {
         }
         if copied < capacity {
             let slice = buf.get(..copied)?;
-            return Some(String::from_utf16_lossy(slice));
+            return String::from_utf16(slice).ok();
         }
         if capacity >= MAX_CAP {
             return None;
@@ -954,26 +998,143 @@ fn collect_shell_item_paths(
     Ok(paths)
 }
 
-fn current_windows_session_id(pid: u32) -> u32 {
+fn current_windows_session_id(pid: u32) -> Option<u32> {
     let mut session_id: u32 = 0;
     // SAFETY: `ProcessIdToSessionId` writes into the valid `session_id` out-pointer.
     let ok = unsafe { ProcessIdToSessionId(pid, &mut session_id) };
-    if ok != 0 { session_id } else { 0 }
+    if ok != 0 { Some(session_id) } else { None }
 }
 
-fn try_send_ipc_frame_once(pipe_path: &str, frame: &[u8], retry_on_busy: bool) -> bool {
+fn allow_pipe_server_foreground(pipe_handle: HANDLE) {
+    let mut server_pid: u32 = 0;
+    // SAFETY: `pipe_handle` is a live connected Named Pipe client handle and
+    // `server_pid` is a valid writable `u32` out-pointer.
+    let ok = unsafe { GetNamedPipeServerProcessId(pipe_handle, &mut server_pid) };
+    if ok != 0 && server_pid != 0 {
+        // SAFETY: Grants foreground activation permission solely to the verified
+        // same-user TotalDrop window server process owning the Named Pipe.
+        let _ = unsafe { AllowSetForegroundWindow(server_pid) };
+    }
+}
+
+struct LocalFreeGuard(HLOCAL);
+
+impl Drop for LocalFreeGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was allocated by `GetSecurityInfo` and must be freed via `LocalFree`.
+            let _ = unsafe { LocalFree(self.0) };
+        }
+    }
+}
+
+fn query_token_info_aligned(token: HANDLE, class: i32) -> Option<Vec<u64>> {
+    let mut needed: u32 = 0;
+    // SAFETY: Querying required buffer length for `GetTokenInformation` with null output buffer.
+    let _ = unsafe { GetTokenInformation(token, class, ptr::null_mut(), 0, &mut needed) };
+    if needed == 0 || needed > 65_536 {
+        return None;
+    }
+    let words = (needed as usize).div_ceil(8);
+    let mut buf = vec![0u64; words];
+    let byte_len = u32::try_from(buf.len().saturating_mul(8)).ok()?;
+    let mut returned: u32 = 0;
+    // SAFETY: `buf` is 8-byte aligned and has `byte_len` writable bytes.
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            class,
+            buf.as_mut_ptr().cast::<c_void>(),
+            byte_len,
+            &mut returned,
+        )
+    };
+    if ok != 0 { Some(buf) } else { None }
+}
+
+/// Verifies that the connected Named Pipe kernel object is owned by the
+/// current user's token SID (`TokenUser` or `TokenOwner`), defeating local
+/// multi-user pipe squatting in `\Device\NamedPipe\`.
+fn verify_pipe_server_owner(pipe_handle: HANDLE) -> bool {
+    let mut owner_sid: PSID = ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    // SAFETY: `pipe_handle` was opened with `READ_CONTROL`; `GetSecurityInfo` writes
+    // `owner_sid` (pointing inside `sd`) and allocates `sd` freed by `LocalFreeGuard`.
+    let rc = unsafe {
+        GetSecurityInfo(
+            pipe_handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner_sid,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    let _sd_guard = LocalFreeGuard(sd);
+    if rc != ERROR_SUCCESS || owner_sid.is_null() {
+        return false;
+    }
+
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle; `OpenProcessToken` opens a query token.
+    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+    if opened == 0 || token.is_null() {
+        return false;
+    }
+    let _token_guard = HandleGuard(token);
+
+    if let Some(user_buf) = query_token_info_aligned(token, TokenUser)
+        && user_buf.len().saturating_mul(8) >= size_of::<TOKEN_USER>()
+    {
+        // SAFETY: `user_buf` is 8-byte aligned and initialized by `GetTokenInformation(TokenUser)`.
+        let user_sid = unsafe { (*user_buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+        // SAFETY: Both `owner_sid` and `user_sid` are valid SID pointers backed by live buffers.
+        if !user_sid.is_null() && unsafe { EqualSid(owner_sid, user_sid) } != 0 {
+            return true;
+        }
+    }
+
+    if let Some(owner_buf) = query_token_info_aligned(token, TokenOwner)
+        && owner_buf.len().saturating_mul(8) >= size_of::<TOKEN_OWNER>()
+    {
+        // SAFETY: `owner_buf` is 8-byte aligned and initialized by `GetTokenInformation(TokenOwner)`.
+        let token_owner_sid = unsafe { (*owner_buf.as_ptr().cast::<TOKEN_OWNER>()).Owner };
+        // SAFETY: Both `owner_sid` and `token_owner_sid` are valid SID pointers backed by live buffers.
+        if !token_owner_sid.is_null() && unsafe { EqualSid(owner_sid, token_owner_sid) } != 0 {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn try_send_ipc_frame_once(
+    pipe_path: &str,
+    frame: &[u8],
+    retry_on_busy: bool,
+    timeout: Duration,
+) -> bool {
+    let started = Instant::now();
     let pipe_w = to_utf16_nul(pipe_path);
-    let flags = SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
+    let flags = FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
 
     let mut handle = open_pipe_for_write(&pipe_w, flags);
     if handle == INVALID_HANDLE_VALUE && retry_on_busy {
         // SAFETY: `GetLastError` reads thread-local Win32 error state.
         let last_err = unsafe { GetLastError() };
         if last_err == ERROR_PIPE_BUSY {
-            // SAFETY: `pipe_w` is a NUL-terminated UTF-16 pipe name.
-            let waited = unsafe { WaitNamedPipeW(pipe_w.as_ptr(), 1000) };
-            if waited != 0 {
-                handle = open_pipe_for_write(&pipe_w, flags);
+            let remaining = timeout.saturating_sub(started.elapsed());
+            let wait_ms = u32::try_from(remaining.as_millis())
+                .unwrap_or(u32::MAX)
+                .min(1000);
+            if wait_ms > 0 {
+                // SAFETY: `pipe_w` is a NUL-terminated UTF-16 pipe name.
+                let waited = unsafe { WaitNamedPipeW(pipe_w.as_ptr(), wait_ms) };
+                if waited != 0 {
+                    handle = open_pipe_for_write(&pipe_w, flags);
+                }
             }
         }
     }
@@ -982,40 +1143,83 @@ fn try_send_ipc_frame_once(pipe_path: &str, frame: &[u8], retry_on_busy: bool) -
     }
 
     let _guard = HandleGuard(handle);
+    if !verify_pipe_server_owner(handle) {
+        return false;
+    }
+
+    // SAFETY: Creates an unnamed manual-reset Win32 event owned by `_event_guard`.
+    let event = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+    if event.is_null() {
+        return false;
+    }
+    let _event_guard = HandleGuard(event);
+
     let mut offset: usize = 0;
     while offset < frame.len() {
         let Some(remaining) = frame.get(offset..) else {
             break;
         };
+        let remaining_time = timeout.saturating_sub(started.elapsed());
+        let wait_ms = u32::try_from(remaining_time.as_millis()).unwrap_or(u32::MAX);
+        if wait_ms == 0 {
+            return false;
+        }
         let to_write = u32::try_from(remaining.len()).unwrap_or(u32::MAX);
         let mut written: u32 = 0;
-        // SAFETY: `handle` is an open Named Pipe handle and `remaining` holds `to_write` readable bytes.
+        let mut overlapped = OVERLAPPED {
+            hEvent: event,
+            ..OVERLAPPED::default()
+        };
+        // SAFETY: `handle` is an overlapped Named Pipe handle, `remaining` holds `to_write`
+        // readable bytes, and `overlapped` remains alive on the stack until the I/O finishes
+        // or is cancelled and awaited below.
         let ok = unsafe {
             WriteFile(
                 handle,
                 remaining.as_ptr(),
                 to_write,
                 &mut written,
-                ptr::null_mut(),
+                &mut overlapped,
             )
         };
-        if ok == 0 || written == 0 {
+        if ok == 0 {
+            // SAFETY: `GetLastError` reads thread-local Win32 error state.
+            if unsafe { GetLastError() } != ERROR_IO_PENDING {
+                return false;
+            }
+            // SAFETY: `event` is a valid Win32 event handle bound to `overlapped`.
+            let wait_res = unsafe { WaitForSingleObject(event, wait_ms) };
+            if wait_res != WAIT_OBJECT_0 {
+                // SAFETY: Cancel the pending overlapped write on `handle`.
+                let _ = unsafe { CancelIoEx(handle, &overlapped) };
+                // SAFETY: Wait for kernel cancellation completion before `overlapped`
+                // leaves the stack frame so the kernel never writes into freed stack memory.
+                let _ = unsafe { GetOverlappedResult(handle, &overlapped, &mut written, 1) };
+                return false;
+            }
+            // SAFETY: `event` was signaled, so the overlapped I/O result is ready.
+            let got = unsafe { GetOverlappedResult(handle, &overlapped, &mut written, 0) };
+            if got == 0 {
+                return false;
+            }
+        }
+        if written == 0 {
             return false;
         }
         offset = offset.saturating_add(written as usize);
     }
 
-    // SAFETY: `handle` is a live Named Pipe handle; flushing ensures frame delivery before close.
-    let _ = unsafe { FlushFileBuffers(handle) };
+    allow_pipe_server_foreground(handle);
     true
 }
 
 fn open_pipe_for_write(pipe_w: &[u16], flags: u32) -> HANDLE {
-    // SAFETY: `pipe_w` is a NUL-terminated UTF-16 path.
+    // SAFETY: `pipe_w` is a NUL-terminated UTF-16 path; `READ_CONTROL` enables
+    // `GetSecurityInfo(..., OWNER_SECURITY_INFORMATION)` before writing any data.
     unsafe {
         CreateFileW(
             pipe_w.as_ptr(),
-            GENERIC_WRITE,
+            GENERIC_WRITE | READ_CONTROL,
             0,
             ptr::null(),
             OPEN_EXISTING,
@@ -1080,7 +1284,7 @@ fn launch_process_no_shell(exe_path: &str, command_line: &str) -> HRESULT {
 pub unsafe extern "system" fn DllMain(
     hinst_dll: HMODULE,
     fdw_reason: u32,
-    _lpv_reserved: *mut c_void,
+    lpv_reserved: *mut c_void,
 ) -> BOOL {
     catch_unwind(AssertUnwindSafe(|| {
         if fdw_reason == DLL_PROCESS_ATTACH {
@@ -1089,6 +1293,8 @@ pub unsafe extern "system" fn DllMain(
             // requires `DLL_THREAD_ATTACH` and `DLL_THREAD_DETACH` notifications
             // to allocate and reclaim per-thread CRT TLS state cleanly.
             MODULE_HANDLE.store(hinst_dll, Ordering::Release);
+        } else if fdw_reason == DLL_PROCESS_DETACH && lpv_reserved.is_null() {
+            MODULE_HANDLE.store(ptr::null_mut(), Ordering::Release);
         }
         1
     }))
@@ -1141,7 +1347,9 @@ pub unsafe extern "system" fn DllGetClassObject(
 #[unsafe(no_mangle)]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
     catch_unwind(AssertUnwindSafe(|| {
-        if MODULE_REF_COUNT.load(Ordering::Acquire) == 0 {
+        if LIVE_OBJECT_COUNT.load(Ordering::Acquire) == 0
+            && SERVER_LOCK_COUNT.load(Ordering::Acquire) == 0
+        {
             S_OK
         } else {
             S_FALSE
@@ -1272,6 +1480,20 @@ mod tests {
         E_NOTIMPL
     }
 
+    static COM_UNIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Resets both `LIVE_OBJECT_COUNT` and `SERVER_LOCK_COUNT` to `0` on drop
+    /// while `COM_UNIT_TEST_LOCK` is still held so an early `Err` return or
+    /// unwinding assertion cannot leak stale live-object references or server
+    /// locks into the next serialized COM unit test.
+    struct ModuleRefCleanupGuard;
+    impl Drop for ModuleRefCleanupGuard {
+        fn drop(&mut self) {
+            LIVE_OBJECT_COUNT.store(0, Ordering::Release);
+            SERVER_LOCK_COUNT.store(0, Ordering::Release);
+        }
+    }
+
     struct ThreadMuiRestore;
     impl Drop for ThreadMuiRestore {
         fn drop(&mut self) {
@@ -1282,6 +1504,11 @@ mod tests {
 
     #[test]
     fn com_factory_double_instantiation_error_contracts_and_10001_cap() -> TestResult {
+        let _guard = COM_UNIT_TEST_LOCK
+            .lock()
+            .map_err(|_| "COM_UNIT_TEST_LOCK poisoned")?;
+        let _cleanup = ModuleRefCleanupGuard;
+
         // Error contract checks on DllGetClassObject.
         // SAFETY: Explicit null-pointer contract checks.
         let hr_null_ppv = unsafe {
@@ -1466,6 +1693,342 @@ mod tests {
             let _ = (factory_vtbl.base.Release)(out);
         }
         assert_eq!(DllCanUnloadNow(), S_OK);
+        Ok(())
+    }
+
+    #[test]
+    fn tier5_com_lock_server_query_interface_overflow_immortality_and_mixed_virtual_items()
+    -> TestResult {
+        let _guard = COM_UNIT_TEST_LOCK
+            .lock()
+            .map_err(|_| "COM_UNIT_TEST_LOCK poisoned")?;
+        let _cleanup = ModuleRefCleanupGuard;
+
+        // 1. Direct saturating_add_ref / saturating_release_ref overflow & underflow guards.
+        let counter = AtomicU32::new(0);
+        assert_eq!(saturating_release_ref(&counter), (false, 0));
+        assert_eq!(counter.load(Ordering::Acquire), 0);
+
+        counter.store(u32::MAX, Ordering::Release);
+        assert_eq!(saturating_add_ref(&counter), u32::MAX);
+        assert_eq!(saturating_release_ref(&counter), (false, u32::MAX));
+        assert_eq!(counter.load(Ordering::Acquire), u32::MAX);
+
+        counter.store(2, Ordering::Release);
+        assert_eq!(saturating_release_ref(&counter), (false, 1));
+        assert_eq!(saturating_release_ref(&counter), (true, 0));
+        assert_eq!(saturating_release_ref(&counter), (false, 0));
+
+        // 2. Live factory & command: LockServer(TRUE/FALSE), QueryInterface, and u32::MAX release guard.
+        let mut factory_raw: *mut c_void = ptr::null_mut();
+        // SAFETY: Valid COM arguments for `DllGetClassObject`.
+        let hr = unsafe {
+            DllGetClassObject(
+                &CLSID_TOTALDROP_EXPLORER_COMMAND,
+                &IID_ICLASS_FACTORY,
+                &mut factory_raw,
+            )
+        };
+        assert_eq!(hr, S_OK);
+        assert!(!factory_raw.is_null());
+        // SAFETY: `factory_raw` is a live `TotalDropClassFactory`.
+        let f_vtbl = unsafe { &*(*factory_raw.cast::<*const IClassFactoryVtbl>()) };
+
+        // Direct QueryInterface on factory (IID_IUnknown, IID_ICLASS_FACTORY, bogus, null checks).
+        let bogus_iid = GUID::from_u128(0xDEAD_BEEF_CAFE_BABE_1234_5678_9ABC_DEF0);
+        let mut qi_out: *mut c_void = ptr::null_mut();
+        // SAFETY: Valid COM QueryInterface null out-pointer check.
+        let hr_f_null_ppv =
+            unsafe { (f_vtbl.base.QueryInterface)(factory_raw, &IID_IUnknown, ptr::null_mut()) };
+        assert_eq!(hr_f_null_ppv, E_POINTER);
+        // SAFETY: Null riid check.
+        let hr_f_null_riid =
+            unsafe { (f_vtbl.base.QueryInterface)(factory_raw, ptr::null(), &mut qi_out) };
+        assert_eq!(hr_f_null_riid, E_INVALIDARG);
+        // SAFETY: Unsupported IID check.
+        let hr_f_bogus =
+            unsafe { (f_vtbl.base.QueryInterface)(factory_raw, &bogus_iid, &mut qi_out) };
+        assert_eq!(hr_f_bogus, E_NOINTERFACE);
+        assert!(qi_out.is_null());
+        // SAFETY: QueryInterface for IID_IUnknown adds a reference.
+        let hr_f_unk =
+            unsafe { (f_vtbl.base.QueryInterface)(factory_raw, &IID_IUnknown, &mut qi_out) };
+        assert_eq!(hr_f_unk, S_OK);
+        assert_eq!(qi_out, factory_raw);
+        // SAFETY: Balance the QueryInterface reference.
+        let rem_f_unk = unsafe { (f_vtbl.base.Release)(qi_out) };
+        assert_eq!(rem_f_unk, 1);
+
+        // Create IExplorerCommand and verify direct QueryInterface.
+        let mut cmd_raw: *mut c_void = ptr::null_mut();
+        // SAFETY: Valid COM instantiation.
+        let hr_create = unsafe {
+            (f_vtbl.create_instance)(
+                factory_raw,
+                ptr::null_mut(),
+                &IID_IEXPLORER_COMMAND,
+                &mut cmd_raw,
+            )
+        };
+        assert_eq!(hr_create, S_OK);
+        assert!(!cmd_raw.is_null());
+        // SAFETY: `cmd_raw` is a live `TotalDropExplorerCommand`.
+        let c_vtbl = unsafe { &*(*cmd_raw.cast::<*const IExplorerCommandVtbl>()) };
+        let mut cmd_qi: *mut c_void = ptr::null_mut();
+        // SAFETY: Null out-pointer check.
+        let hr_c_null_ppv =
+            unsafe { (c_vtbl.base.QueryInterface)(cmd_raw, &IID_IUnknown, ptr::null_mut()) };
+        assert_eq!(hr_c_null_ppv, E_POINTER);
+        // SAFETY: Unsupported IID check.
+        let hr_c_bogus = unsafe { (c_vtbl.base.QueryInterface)(cmd_raw, &bogus_iid, &mut cmd_qi) };
+        assert_eq!(hr_c_bogus, E_NOINTERFACE);
+        assert!(cmd_qi.is_null());
+        // SAFETY: QueryInterface for IID_IUnknown adds a reference.
+        let hr_c_unk = unsafe { (c_vtbl.base.QueryInterface)(cmd_raw, &IID_IUnknown, &mut cmd_qi) };
+        assert_eq!(hr_c_unk, S_OK);
+        assert_eq!(cmd_qi, cmd_raw);
+        // SAFETY: Balance the QueryInterface reference.
+        let rem_c_unk = unsafe { (c_vtbl.base.Release)(cmd_qi) };
+        assert_eq!(rem_c_unk, 1);
+        // SAFETY: QueryInterface for IID_IEXPLORER_COMMAND adds a reference.
+        let hr_c_icmd =
+            unsafe { (c_vtbl.base.QueryInterface)(cmd_raw, &IID_IEXPLORER_COMMAND, &mut cmd_qi) };
+        assert_eq!(hr_c_icmd, S_OK);
+        assert_eq!(cmd_qi, cmd_raw);
+        // SAFETY: Balance the QueryInterface reference.
+        let rem_c_icmd = unsafe { (c_vtbl.base.Release)(cmd_qi) };
+        assert_eq!(rem_c_icmd, 1);
+
+        // Saturated u32::MAX refcount stays immortal on AddRef & Release for both factory & cmd.
+        // SAFETY: `cmd_raw` is a live `TotalDropExplorerCommand`.
+        unsafe {
+            (*cmd_raw.cast::<TotalDropExplorerCommand>())
+                .ref_count
+                .store(u32::MAX, Ordering::Release);
+        }
+        // SAFETY: Saturated AddRef must keep refcount at u32::MAX.
+        let sat_cmd_add = unsafe { (c_vtbl.base.AddRef)(cmd_raw) };
+        assert_eq!(sat_cmd_add, u32::MAX);
+        // SAFETY: Saturated Release must remain immortal at u32::MAX without dropping.
+        let sat_cmd_rel = unsafe { (c_vtbl.base.Release)(cmd_raw) };
+        assert_eq!(sat_cmd_rel, u32::MAX);
+        // SAFETY: Restore normal refcount of 1 so cleanup frees cleanly.
+        unsafe {
+            (*cmd_raw.cast::<TotalDropExplorerCommand>())
+                .ref_count
+                .store(1, Ordering::Release);
+        }
+
+        // SAFETY: `factory_raw` is a live `TotalDropClassFactory`.
+        unsafe {
+            (*factory_raw.cast::<TotalDropClassFactory>())
+                .ref_count
+                .store(u32::MAX, Ordering::Release);
+        }
+        // SAFETY: Saturated Release must remain immortal at u32::MAX.
+        let sat_f_rel = unsafe { (f_vtbl.base.Release)(factory_raw) };
+        assert_eq!(sat_f_rel, u32::MAX);
+        // SAFETY: Restore normal refcount of 1 so cleanup frees cleanly.
+        unsafe {
+            (*factory_raw.cast::<TotalDropClassFactory>())
+                .ref_count
+                .store(1, Ordering::Release);
+        }
+
+        // Unbalanced LockServer(FALSE) while objects are alive must NOT decrement
+        // LIVE_OBJECT_COUNT or cause DllCanUnloadNow() to return S_OK.
+        for _ in 0..4 {
+            // SAFETY: Valid COM LockServer(FALSE).
+            let hr_extra_unlock = unsafe { (f_vtbl.lock_server)(factory_raw, 0) };
+            assert_eq!(hr_extra_unlock, S_OK);
+        }
+        assert_eq!(DllCanUnloadNow(), S_FALSE);
+
+        // LockServer(TRUE) keeps DllCanUnloadNow() == S_FALSE even after releasing objects.
+        // SAFETY: Valid COM LockServer(TRUE).
+        let hr_lock = unsafe { (f_vtbl.lock_server)(factory_raw, 1) };
+        assert_eq!(hr_lock, S_OK);
+        // SAFETY: Release command while server lock is held.
+        let rem_cmd = unsafe { (c_vtbl.base.Release)(cmd_raw) };
+        assert_eq!(rem_cmd, 0);
+        // SAFETY: Release factory while server lock is held.
+        let rem_fac = unsafe { (f_vtbl.base.Release)(factory_raw) };
+        assert_eq!(rem_fac, 0);
+        assert_eq!(DllCanUnloadNow(), S_FALSE);
+
+        // Unlock server via a fresh lock_server(FALSE) call (stateless method ignores `this`).
+        // SAFETY: `factory_lock_server` ignores `_this` and decrements SERVER_LOCK_COUNT.
+        let hr_unlock = unsafe { factory_lock_server(ptr::null_mut(), 0) };
+        assert_eq!(hr_unlock, S_OK);
+        assert_eq!(DllCanUnloadNow(), S_OK);
+
+        // 3. Mixed valid + virtual (GetDisplayName failing) IShellItemArray items.
+        #[repr(C)]
+        struct MixedShellItem {
+            _vtbl: *const IShellItemVtbl,
+            ref_count: AtomicU32,
+            path: Option<String>,
+        }
+
+        static MIXED_ITEM_VTBL: IShellItemVtbl = IShellItemVtbl {
+            base: IUnknown_Vtbl {
+                QueryInterface: mock_qi,
+                AddRef: mixed_item_addref,
+                Release: mixed_item_release,
+            },
+            bind_to_handler: mock_bind_to_handler,
+            get_parent: mixed_item_parent,
+            get_display_name: mixed_item_display_name,
+            get_attributes: mixed_item_attrs,
+            compare: mixed_item_compare,
+        };
+
+        unsafe extern "system" fn mixed_item_addref(this: *mut c_void) -> u32 {
+            // SAFETY: `this` is a heap-allocated `MixedShellItem`.
+            let item = unsafe { &*this.cast::<MixedShellItem>() };
+            saturating_add_ref(&item.ref_count)
+        }
+
+        unsafe extern "system" fn mixed_item_release(this: *mut c_void) -> u32 {
+            // SAFETY: `this` is a heap-allocated `MixedShellItem`.
+            let ptr_typed = this.cast::<MixedShellItem>();
+            // SAFETY: `ptr_typed` is a live `MixedShellItem`.
+            let ref_count = unsafe { &(*ptr_typed).ref_count };
+            let (should_drop, rem) = saturating_release_ref(ref_count);
+            if should_drop {
+                // SAFETY: Final reference reached zero; free `MixedShellItem`.
+                let _ = unsafe { Box::from_raw(ptr_typed) };
+            }
+            rem
+        }
+
+        unsafe extern "system" fn mixed_item_parent(
+            _this: *mut c_void,
+            _ppsi: *mut *mut IShellItem,
+        ) -> HRESULT {
+            E_NOTIMPL
+        }
+
+        unsafe extern "system" fn mixed_item_display_name(
+            this: *mut c_void,
+            sigdn: i32,
+            ppsz_name: *mut PWSTR,
+        ) -> HRESULT {
+            if ppsz_name.is_null() {
+                return E_POINTER;
+            }
+            // SAFETY: `ppsz_name` is a valid writable out-pointer.
+            unsafe { *ppsz_name = ptr::null_mut() };
+            if sigdn != SIGDN_FILESYSPATH || this.is_null() {
+                return E_INVALIDARG;
+            }
+            // SAFETY: `this` is a live `MixedShellItem`.
+            let item = unsafe { &*this.cast::<MixedShellItem>() };
+            match &item.path {
+                Some(path) => match alloc_co_task_mem_wstr(path) {
+                    Ok(wstr) => {
+                        // SAFETY: `ppsz_name` is valid writable out-pointer.
+                        unsafe { *ppsz_name = wstr };
+                        S_OK
+                    }
+                    Err(hr) => hr,
+                },
+                None => E_FAIL,
+            }
+        }
+
+        unsafe extern "system" fn mixed_item_attrs(
+            _this: *mut c_void,
+            _mask: u32,
+            _out: *mut u32,
+        ) -> HRESULT {
+            E_NOTIMPL
+        }
+
+        unsafe extern "system" fn mixed_item_compare(
+            _this: *mut c_void,
+            _psi: *mut IShellItem,
+            _hint: u32,
+            _out: *mut i32,
+        ) -> HRESULT {
+            E_NOTIMPL
+        }
+
+        #[repr(C)]
+        struct MixedShellArray {
+            _vtbl: *const IShellItemArrayVtbl,
+            entries: Vec<Option<String>>,
+        }
+
+        static MIXED_ARRAY_VTBL: IShellItemArrayVtbl = IShellItemArrayVtbl {
+            base: IUnknown_Vtbl {
+                QueryInterface: mock_qi,
+                AddRef: mock_addref,
+                Release: mock_release,
+            },
+            bind_to_handler: mock_bind_to_handler,
+            get_property_store: mock_get_property_store,
+            get_property_description_list: mock_get_property_description_list,
+            get_attributes: mock_get_attributes,
+            get_count: mixed_array_get_count,
+            get_item_at: mixed_array_get_item_at,
+            enum_items: mock_enum_items,
+        };
+
+        unsafe extern "system" fn mixed_array_get_count(
+            this: *mut c_void,
+            pdw: *mut u32,
+        ) -> HRESULT {
+            if this.is_null() || pdw.is_null() {
+                return E_POINTER;
+            }
+            // SAFETY: `this` is a valid `MixedShellArray`.
+            let arr = unsafe { &*this.cast::<MixedShellArray>() };
+            // SAFETY: `pdw` is a valid out-pointer.
+            unsafe { *pdw = u32::try_from(arr.entries.len()).unwrap_or(u32::MAX) };
+            S_OK
+        }
+
+        unsafe extern "system" fn mixed_array_get_item_at(
+            this: *mut c_void,
+            idx: u32,
+            ppsi: *mut *mut IShellItem,
+        ) -> HRESULT {
+            if this.is_null() || ppsi.is_null() {
+                return E_POINTER;
+            }
+            // SAFETY: `this` is a valid `MixedShellArray`.
+            let arr = unsafe { &*this.cast::<MixedShellArray>() };
+            let Some(entry) = arr.entries.get(idx as usize) else {
+                return E_INVALIDARG;
+            };
+            let boxed = Box::new(MixedShellItem {
+                _vtbl: &MIXED_ITEM_VTBL,
+                ref_count: AtomicU32::new(1),
+                path: entry.clone(),
+            });
+            // SAFETY: Caller receives an owned `IShellItem` reference.
+            unsafe { *ppsi = Box::into_raw(boxed).cast::<IShellItem>() };
+            S_OK
+        }
+
+        let mut mixed = MixedShellArray {
+            _vtbl: &MIXED_ARRAY_VTBL,
+            entries: vec![
+                Some(r"C:\Users\Alice\first.txt".to_owned()),
+                None, // virtual shell item (GetDisplayName returns E_FAIL)
+                Some(r"C:\Users\Alice\second.txt".to_owned()),
+            ],
+        };
+        let collected = collect_shell_item_paths(ptr::from_mut(&mut mixed).cast(), 3)
+            .map_err(|hr| format!("collect_shell_item_paths failed: 0x{:08x}", hr as u32))?;
+        assert_eq!(
+            collected,
+            vec![
+                r"C:\Users\Alice\first.txt".to_owned(),
+                r"C:\Users\Alice\second.txt".to_owned(),
+            ]
+        );
         Ok(())
     }
 

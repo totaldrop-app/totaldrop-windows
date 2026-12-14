@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using TotalDrop.WinUI.Interop;
 
 namespace TotalDrop.WinUI.Services;
@@ -12,7 +16,7 @@ namespace TotalDrop.WinUI.Services;
 /// using atomic temp-file flush + replace (never cloud-synced via Windows
 /// roaming storage, ADR 0016).
 /// </summary>
-public sealed class SettingsStore
+public sealed partial class SettingsStore
 {
     public const string DefaultRendezvousServer = "wss://rendezvous.totaldrop.app";
     public const string DefaultRelayServer = "wss://relay.totaldrop.app/v0/relay";
@@ -20,11 +24,53 @@ public sealed class SettingsStore
 
     public const int MaxSettingsFileBytes = 65_536;
 
+    private const uint GenericRead = 0x80000000;
+    private const uint FileShareReadDelete = 0x00000001 | 0x00000004;
+    private const uint OpenExisting = 3;
+    private const uint FileFlagOpenReparsePoint = 0x00200000;
+    private const uint FileFlagSequentialScan = 0x08000000;
+    private const uint FileAttributeDirectory = 0x00000010;
+    private const uint FileAttributeReparsePoint = 0x00000400;
+
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly object _sync = new();
     private readonly string _directoryPath;
     private BridgeNetworkConfigDto _current;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ByHandleFileInformation
+    {
+        public uint FileAttributes;
+        public uint CreationTimeLow;
+        public uint CreationTimeHigh;
+        public uint LastAccessTimeLow;
+        public uint LastAccessTimeHigh;
+        public uint LastWriteTimeLow;
+        public uint LastWriteTimeHigh;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        nint lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        nint hTemplateFile);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetFileInformationByHandle(
+        nint hFile,
+        out ByHandleFileInformation lpFileInformation);
 
     public string SettingsPath { get; }
 
@@ -43,6 +89,19 @@ public sealed class SettingsStore
         !string.Equals(Current.RendezvousServer, DefaultRendezvousServer, StringComparison.Ordinal);
 
     public SettingsStore(string? directoryOverride = null)
+        : this(directoryOverride, loadFromDisk: true)
+    {
+    }
+
+    /// <summary>
+    /// Creates a lightweight in-memory placeholder store without touching disk
+    /// or native FFI (used for XAML page field initializers before navigation
+    /// supplies the shared <see cref="SettingsStore"/>).
+    /// </summary>
+    internal static SettingsStore CreateDesignPlaceholder() =>
+        new(directoryOverride: null, loadFromDisk: false);
+
+    private SettingsStore(string? directoryOverride, bool loadFromDisk)
     {
         _directoryPath = string.IsNullOrWhiteSpace(directoryOverride)
             ? Path.Combine(
@@ -50,7 +109,7 @@ public sealed class SettingsStore
                 "TotalDrop")
             : directoryOverride;
         SettingsPath = Path.Combine(_directoryPath, "settings.json");
-        _current = Load();
+        _current = loadFromDisk ? Load() : CreateDefaultConfig();
     }
 
     public static BridgeNetworkConfigDto CreateDefaultConfig() =>
@@ -70,6 +129,14 @@ public sealed class SettingsStore
     /// </summary>
     public BridgeNetworkConfigDto Load()
     {
+        lock (_sync)
+        {
+            return LoadLocked();
+        }
+    }
+
+    private BridgeNetworkConfigDto LoadLocked()
+    {
         BridgeNetworkConfigDto defaults = CreateDefaultConfig();
         if (!File.Exists(SettingsPath))
         {
@@ -78,7 +145,8 @@ public sealed class SettingsStore
 
         try
         {
-            if (IsSymlinkOrReparsePoint(SettingsPath))
+            if (IsDirectorySymlinkOrReparsePoint(_directoryPath)
+                || IsSymlinkOrReparsePoint(SettingsPath))
             {
                 return defaults;
             }
@@ -97,10 +165,11 @@ public sealed class SettingsStore
                 return defaults;
             }
 
-            string rendezvousCandidate = string.IsNullOrWhiteSpace(parsed.RendezvousServer)
+            string rendezvousCandidate = string.IsNullOrEmpty(parsed.RendezvousServer)
                 ? defaults.RendezvousServer
-                : parsed.RendezvousServer.Trim();
-            string rendezvous = IsValidLoadedServerUrl(rendezvousCandidate)
+                : parsed.RendezvousServer.Trim(' ');
+            string rendezvous = !string.IsNullOrEmpty(rendezvousCandidate)
+                && IsValidLoadedServerUrl(rendezvousCandidate)
                 ? rendezvousCandidate
                 : defaults.RendezvousServer;
 
@@ -111,7 +180,7 @@ public sealed class SettingsStore
             }
             else
             {
-                string relayTrimmed = parsed.RelayServer.Trim();
+                string relayTrimmed = parsed.RelayServer.Trim(' ');
                 relay = relayTrimmed.Length == 0 || IsValidLoadedServerUrl(relayTrimmed)
                     ? relayTrimmed
                     : defaults.RelayServer;
@@ -124,7 +193,7 @@ public sealed class SettingsStore
             }
             else
             {
-                string stunTrimmed = parsed.StunServer.Trim();
+                string stunTrimmed = parsed.StunServer.Trim(' ');
                 stun = !ContainsDisallowedControlOrBidi(stunTrimmed)
                     ? stunTrimmed
                     : defaults.StunServer;
@@ -182,13 +251,25 @@ public sealed class SettingsStore
     public bool TrySaveServerUrl(string rawUrl, out string? errorL10nKey)
     {
         errorL10nKey = null;
-        string trimmed = (rawUrl ?? string.Empty).Trim();
-        if (!NativeBridge.TryValidateServerUrl(trimmed, out _))
+        string raw = rawUrl ?? string.Empty;
+        bool valid;
+        try
+        {
+            valid = NativeBridge.TryValidateServerUrl(raw, out _);
+        }
+        catch (DllNotFoundException)
+        {
+            string trimmedFallback = raw.Trim(' ');
+            valid = !ContainsDisallowedControlOrBidi(raw) && HasBasicWebSocketScheme(trimmedFallback);
+        }
+
+        if (!valid)
         {
             errorL10nKey = "settingsServerInvalid";
             return false;
         }
 
+        string trimmed = raw.Trim(' ');
         lock (_sync)
         {
             BridgeNetworkConfigDto updated = _current with { RendezvousServer = trimmed };
@@ -234,7 +315,18 @@ public sealed class SettingsStore
         string tempPath = Path.Combine(_directoryPath, $"settings.{Guid.NewGuid():N}.tmp");
         try
         {
+            if (IsDirectorySymlinkOrReparsePoint(_directoryPath))
+            {
+                return false;
+            }
+
             Directory.CreateDirectory(_directoryPath);
+            if (IsDirectorySymlinkOrReparsePoint(_directoryPath)
+                || (File.Exists(SettingsPath) && IsSymlinkOrReparsePoint(SettingsPath)))
+            {
+                return false;
+            }
+
             string json = JsonSerializer.Serialize(
                 config,
                 TotalDropJsonContext.Default.BridgeNetworkConfigDto);
@@ -250,6 +342,13 @@ public sealed class SettingsStore
                 byte[] utf8 = Utf8NoBom.GetBytes(json);
                 fs.Write(utf8, 0, utf8.Length);
                 fs.Flush(flushToDisk: true);
+            }
+
+            if (IsDirectorySymlinkOrReparsePoint(_directoryPath)
+                || (File.Exists(SettingsPath) && IsSymlinkOrReparsePoint(SettingsPath)))
+            {
+                TryDeleteSilently(tempPath);
+                return false;
             }
 
             File.Move(tempPath, SettingsPath, overwrite: true);
@@ -278,6 +377,22 @@ public sealed class SettingsStore
         }
     }
 
+    private static bool IsDirectorySymlinkOrReparsePoint(string directoryPath)
+    {
+        if (!Path.Exists(directoryPath))
+        {
+            return false;
+        }
+
+        FileAttributes attrs = File.GetAttributes(directoryPath);
+        if ((attrs & FileAttributes.ReparsePoint) != 0)
+        {
+            return true;
+        }
+
+        return new DirectoryInfo(directoryPath).LinkTarget is not null;
+    }
+
     private static bool IsSymlinkOrReparsePoint(string path)
     {
         FileAttributes attrs = File.GetAttributes(path);
@@ -291,11 +406,43 @@ public sealed class SettingsStore
 
     private static byte[]? ReadBoundedSettingsBytes(string path)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            nint rawHandle = CreateFileW(
+                path,
+                GenericRead,
+                FileShareReadDelete,
+                0,
+                OpenExisting,
+                FileFlagOpenReparsePoint | FileFlagSequentialScan,
+                0);
+            if (rawHandle == 0 || rawHandle == -1)
+            {
+                return null;
+            }
+
+            using SafeFileHandle safeHandle = new(rawHandle, ownsHandle: true);
+            if (!GetFileInformationByHandle(rawHandle, out ByHandleFileInformation info)
+                || (info.FileAttributes & (FileAttributeReparsePoint | FileAttributeDirectory)) != 0)
+            {
+                return null;
+            }
+
+            ulong fileSize = ((ulong)info.FileSizeHigh << 32) | info.FileSizeLow;
+            if (fileSize > MaxSettingsFileBytes)
+            {
+                return null;
+            }
+
+            using FileStream winFs = new(safeHandle, FileAccess.Read, bufferSize: 4096);
+            return ReadBoundedStream(winFs);
+        }
+
         using FileStream fs = new(
             path,
             FileMode.Open,
             FileAccess.Read,
-            FileShare.Read,
+            FileShare.Read | FileShare.Delete,
             bufferSize: 4096,
             FileOptions.SequentialScan);
 
@@ -304,6 +451,11 @@ public sealed class SettingsStore
             return null;
         }
 
+        return ReadBoundedStream(fs);
+    }
+
+    private static byte[]? ReadBoundedStream(FileStream fs)
+    {
         using MemoryStream ms = new();
         byte[] buffer = new byte[4096];
         int totalRead = 0;
@@ -345,15 +497,31 @@ public sealed class SettingsStore
         }
     }
 
-    private static bool HasBasicWebSocketScheme(string candidate)
+    internal static bool HasBasicWebSocketScheme(string candidate)
     {
-        string rest;
-        if (candidate.StartsWith("wss://", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrEmpty(candidate))
         {
+            return false;
+        }
+
+        foreach (char c in candidate)
+        {
+            if (c < 0x21 || c > 0x7E)
+            {
+                return false;
+            }
+        }
+
+        bool isPlainWs;
+        string rest;
+        if (candidate.StartsWith("wss://", StringComparison.Ordinal))
+        {
+            isPlainWs = false;
             rest = candidate[6..];
         }
-        else if (candidate.StartsWith("ws://", StringComparison.OrdinalIgnoreCase))
+        else if (candidate.StartsWith("ws://", StringComparison.Ordinal))
         {
+            isPlainWs = true;
             rest = candidate[5..];
         }
         else
@@ -373,15 +541,77 @@ public sealed class SettingsStore
             return false;
         }
 
-        foreach (char c in authority)
+        if (authority.StartsWith('['))
         {
-            if (char.IsWhiteSpace(c))
+            int endBracket = authority.IndexOf(']');
+            if (endBracket <= 1)
+            {
+                return false;
+            }
+
+            string ipv6Text = authority[1..endBracket];
+            if (ipv6Text.Contains('%')
+                || !IPAddress.TryParse(ipv6Text, out IPAddress? addr)
+                || addr.AddressFamily != AddressFamily.InterNetworkV6)
+            {
+                return false;
+            }
+
+            string afterBracket = authority[(endBracket + 1)..];
+            if (afterBracket.Length > 0)
+            {
+                if (!afterBracket.StartsWith(':') || !IsValidPort(afterBracket[1..]))
+                {
+                    return false;
+                }
+            }
+
+            return !isPlainWs || (IPAddress.IsLoopback(addr) && string.Equals(ipv6Text, "::1", StringComparison.Ordinal));
+        }
+
+        int colonIdx = authority.IndexOf(':');
+        string host = colonIdx >= 0 ? authority[..colonIdx] : authority;
+        string? portStr = colonIdx >= 0 ? authority[(colonIdx + 1)..] : null;
+        if (host.Length == 0
+            || host.Contains('[')
+            || host.Contains(']')
+            || host.Contains(':')
+            || Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4))
+        {
+            return false;
+        }
+
+        if (portStr is not null && !IsValidPort(portStr))
+        {
+            return false;
+        }
+
+        if (isPlainWs)
+        {
+            return string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(host, "127.0.0.1", StringComparison.Ordinal);
+        }
+
+        return true;
+    }
+
+    private static bool IsValidPort(string portStr)
+    {
+        if (portStr.Length == 0 || portStr.Length > 5)
+        {
+            return false;
+        }
+
+        foreach (char c in portStr)
+        {
+            if (c is < '0' or > '9')
             {
                 return false;
             }
         }
 
-        return true;
+        return ushort.TryParse(portStr, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out ushort port)
+            && port >= 1;
     }
 
     private static bool ContainsDisallowedControlOrBidi(string value)
