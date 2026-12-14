@@ -492,6 +492,8 @@ public sealed partial class UiStringsViewModel : ObservableViewModel, INotificat
 public sealed partial class TransferItemModel : ObservableViewModel
 {
     private string _formattedSize;
+    private string _removeLabel;
+    private string _openFolderLabel;
     private string _removeAccessibleName;
 
     public TransferItemModel(
@@ -502,7 +504,9 @@ public sealed partial class TransferItemModel : ObservableViewModel
         ulong byteSize,
         string formattedSize,
         bool isCounting = false,
-        string? removeLabel = null)
+        string? removeLabel = null,
+        string? openFolderLabel = null,
+        bool canRevealInFolder = true)
     {
         SafeDisplayName = safeDisplayName;
         ExtendedPath = extendedPath;
@@ -510,7 +514,10 @@ public sealed partial class TransferItemModel : ObservableViewModel
         IsDirectory = isDirectory;
         ByteSize = byteSize;
         IsCounting = isCounting;
+        CanRevealInFolder = canRevealInFolder;
         _formattedSize = formattedSize;
+        _removeLabel = removeLabel ?? string.Empty;
+        _openFolderLabel = openFolderLabel ?? string.Empty;
         _removeAccessibleName = FormatRemoveLabel(removeLabel, safeDisplayName);
     }
 
@@ -522,6 +529,8 @@ public sealed partial class TransferItemModel : ObservableViewModel
 
     public bool IsDirectory { get; }
 
+    public bool CanRevealInFolder { get; }
+
     public bool IsCounting { get; set; }
 
     public ulong ByteSize { get; set; }
@@ -532,6 +541,18 @@ public sealed partial class TransferItemModel : ObservableViewModel
         set => SetField(ref _formattedSize, value);
     }
 
+    public string RemoveLabel
+    {
+        get => _removeLabel;
+        private set => SetField(ref _removeLabel, value);
+    }
+
+    public string OpenFolderLabel
+    {
+        get => _openFolderLabel;
+        private set => SetField(ref _openFolderLabel, value);
+    }
+
     public string RemoveAccessibleName
     {
         get => _removeAccessibleName;
@@ -540,6 +561,13 @@ public sealed partial class TransferItemModel : ObservableViewModel
 
     public void UpdateRemoveLabel(string? removeLabel)
     {
+        UpdateActionLabels(removeLabel, _openFolderLabel);
+    }
+
+    public void UpdateActionLabels(string? removeLabel, string? openFolderLabel)
+    {
+        RemoveLabel = removeLabel ?? string.Empty;
+        OpenFolderLabel = openFolderLabel ?? string.Empty;
         RemoveAccessibleName = FormatRemoveLabel(removeLabel, SafeDisplayName);
     }
 
@@ -644,6 +672,8 @@ public sealed partial class SendViewModel : ObservableViewModel
     public Action<bool, bool>? BrandMarkStateChanged { get; set; }
 
     public Action? TransferLifecycleChanged { get; set; }
+
+    public Action? TransferProgressUpdated { get; set; }
 
     public Action<NotificationEventInput>? BackgroundNotificationReady { get; set; }
 
@@ -983,7 +1013,7 @@ public sealed partial class SendViewModel : ObservableViewModel
         NotifyChanged(nameof(PageTitle));
         foreach (TransferItemModel item in SelectedItems)
         {
-            item.UpdateRemoveLabel(Strings.SendRemove);
+            item.UpdateActionLabels(Strings.SendRemove, Strings.OpenFolder);
             if (item.IsDirectory && item.IsCounting)
             {
                 item.FormattedSize = Strings.SendCounting;
@@ -1065,7 +1095,7 @@ public sealed partial class SendViewModel : ObservableViewModel
         {
             if (priorByKey.TryGetValue(item.ExtendedPath, out TransferItemModel? reused))
             {
-                reused.UpdateRemoveLabel(Strings.SendRemove);
+                reused.UpdateActionLabels(Strings.SendRemove, Strings.OpenFolder);
                 SelectedItems.Add(reused);
                 continue;
             }
@@ -1080,32 +1110,37 @@ public sealed partial class SendViewModel : ObservableViewModel
             string safeLeaf = NativeBridge.TrySanitizeFilename(rawLeaf)?.Sanitized
                 ?? item.SafeDisplayPath;
 
+            bool isUnc = string.Equals(item.RootKind, "unc", StringComparison.OrdinalIgnoreCase);
             bool isDir = false;
             ulong size = 0;
             string formattedSize = string.Empty;
-            try
+            if (!isUnc)
             {
-                if (Directory.Exists(item.ExtendedPath))
+                try
                 {
-                    isDir = true;
-                    formattedSize = Strings.SendCounting;
+                    if (Directory.Exists(item.ExtendedPath))
+                    {
+                        isDir = true;
+                        formattedSize = Strings.SendCounting;
+                    }
+                    else if (File.Exists(item.ExtendedPath))
+                    {
+                        FileInfo info = new(item.ExtendedPath);
+                        size = (ulong)Math.Max(0, info.Length);
+                        formattedSize = Strings.FormatBytes(size);
+                    }
                 }
-                else if (File.Exists(item.ExtendedPath))
+                catch (IOException)
                 {
-                    FileInfo info = new(item.ExtendedPath);
-                    size = (ulong)Math.Max(0, info.Length);
-                    formattedSize = Strings.FormatBytes(size);
+                    // Keep item listed; Rust scan reports authoritative storage error if unreadable.
                 }
-            }
-            catch (IOException)
-            {
-                // Keep item listed; Rust scan reports authoritative storage error if unreadable.
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // Keep item listed; Rust scan reports authoritative storage error if unreadable.
+                catch (UnauthorizedAccessException)
+                {
+                    // Keep item listed; Rust scan reports authoritative storage error if unreadable.
+                }
             }
 
+            bool canReveal = !isUnc && ShellRevealPlanner.CanRevealItemPath(item.UnprefixedPath);
             SelectedItems.Add(new TransferItemModel(
                 safeLeaf,
                 item.ExtendedPath,
@@ -1114,7 +1149,9 @@ public sealed partial class SendViewModel : ObservableViewModel
                 size,
                 formattedSize,
                 isCounting: isDir,
-                removeLabel: Strings.SendRemove));
+                removeLabel: Strings.SendRemove,
+                openFolderLabel: Strings.OpenFolder,
+                canRevealInFolder: canReveal));
         }
 
         SelectionError = string.Empty;
@@ -1348,6 +1385,7 @@ public sealed partial class SendViewModel : ObservableViewModel
                     : string.Empty;
                 StatusCaption = Strings.SendSending;
                 Phase = SendPhase.Transferring;
+                TransferProgressUpdated?.Invoke();
                 break;
 
             case "done":
@@ -1525,6 +1563,8 @@ public sealed partial class ReceiveViewModel : ObservableViewModel
 
     public Action? TransferLifecycleChanged { get; set; }
 
+    public Action? TransferProgressUpdated { get; set; }
+
     public Action<NotificationEventInput>? BackgroundNotificationReady { get; set; }
 
     public Action? SessionPollingRequested { get; set; }
@@ -1534,6 +1574,8 @@ public sealed partial class ReceiveViewModel : ObservableViewModel
     public ulong DoneBytes { get; private set; }
 
     public ulong TotalBytes { get; private set; }
+
+    public IReadOnlyList<string> PlacedItems { get; private set; } = [];
 
     public TransferLifecycleStage ToLifecycleStage() => _phase switch
     {
@@ -1870,6 +1912,7 @@ public sealed partial class ReceiveViewModel : ObservableViewModel
         ResultTitle = string.Empty;
         ResultBody = string.Empty;
         SavedToFolder = string.Empty;
+        PlacedItems = [];
         RawReceivedText = string.Empty;
         DisplayReceivedText = string.Empty;
         ReceivedTextShortened = false;
@@ -1965,6 +2008,7 @@ public sealed partial class ReceiveViewModel : ObservableViewModel
                     ? $"\u2068{ev.FormattedDone}\u2069 / \u2068{ev.FormattedTotal}\u2069"
                     : string.Empty;
                 Phase = ReceivePhase.Transferring;
+                TransferProgressUpdated?.Invoke();
                 break;
 
             case "done":
@@ -1982,6 +2026,7 @@ public sealed partial class ReceiveViewModel : ObservableViewModel
                     ReceivedTextShortened = ev.SanitizedText?.Shortened == true;
                     ReceivedTextHidden = ev.SanitizedText?.HasHiddenControls == true;
                     SavedToFolder = string.Empty;
+                    PlacedItems = [];
                     ResultBody = string.Empty;
                 }
                 else
@@ -1989,6 +2034,7 @@ public sealed partial class ReceiveViewModel : ObservableViewModel
                     IsTextOffer = false;
                     ResultTitle = Strings.ReceiveDone;
                     SavedToFolder = ev.SavedTo ?? DestinationFolder;
+                    PlacedItems = ev.Placed is { Length: > 0 } placed ? placed : [];
                     string savedLine = Strings.FormatMessage(
                         "receiveSaveTo",
                         MessageArg.FromText("folder", Strings.SanitizeFilename(SavedToFolder)));
@@ -2075,6 +2121,7 @@ public sealed partial class ReceiveViewModel : ObservableViewModel
         ResultTitle = string.Empty;
         ResultBody = string.Empty;
         SavedToFolder = string.Empty;
+        PlacedItems = [];
         RawReceivedText = string.Empty;
         DisplayReceivedText = string.Empty;
         ReceivedTextShortened = false;
