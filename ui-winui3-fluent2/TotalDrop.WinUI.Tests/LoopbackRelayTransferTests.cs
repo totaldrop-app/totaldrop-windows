@@ -14,8 +14,9 @@ namespace TotalDrop.WinUI.Tests;
 /// <c>totaldrop-rendezvous</c> and <c>totaldrop-relay</c> binaries bound strictly to
 /// <c>127.0.0.1:0</c>. Supply absolute executable paths via
 /// <c>TOTALDROP_TEST_RENDEZVOUS_BIN</c> and <c>TOTALDROP_TEST_RELAY_BIN</c>, or build the
-/// sibling <c>totaldrop-servers</c> repository. Excluded from single-repo PR CI via
-/// <c>--filter "FullyQualifiedName!~LoopbackRelayTransferTests"</c>.
+/// sibling <c>totaldrop-servers</c> repository. PR CI builds both loopback servers
+/// from <c>totaldrop-servers</c> and runs this suite in both the Windows x64 and ARM64
+/// jobs via <c>TOTALDROP_TEST_RENDEZVOUS_BIN</c> and <c>TOTALDROP_TEST_RELAY_BIN</c>.
 /// </summary>
 [Collection("FfiShutdown")]
 public sealed class LoopbackRelayTransferTests

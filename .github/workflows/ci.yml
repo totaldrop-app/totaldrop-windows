@@ -25,6 +25,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   PYTHONUTF8: "1"
+  TOTALDROP_SERVERS_SHA: 0136cae55adaa543d2eccc3ee5a6267e784c0ac4
 
 jobs:
   rust-bridge:
@@ -399,6 +400,26 @@ jobs:
             dist/TotalDrop_*_x64.msix
             dist/SHA256SUMS
           if-no-files-found: error
+      - name: Build loopback rendezvous & relay servers (x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          servers_dir="${RUNNER_TEMP}/totaldrop-servers"
+          rm -rf "$servers_dir"
+          git init "$servers_dir"
+          for attempt in 1 2 3; do
+            if GIT_TERMINAL_PROMPT=0 git -C "$servers_dir" fetch --depth 1 https://github.com/totaldrop-app/totaldrop-servers.git "$TOTALDROP_SERVERS_SHA"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Failed to fetch totaldrop-servers after 3 attempts" >&2
+              exit 1
+            fi
+            sleep "$((attempt * 2))"
+          done
+          git -C "$servers_dir" checkout --detach FETCH_HEAD
+          env -u CARGO_TARGET_DIR -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
+            cargo build --manifest-path "$servers_dir/Cargo.toml" --locked --target x86_64-pc-windows-msvc -p totaldrop-rendezvous -p totaldrop-relay
       - name: Run headless Windows x64 .NET 10 E2E unit & M3 integration tests
         shell: pwsh
         run: |
@@ -407,8 +428,12 @@ jobs:
           Push-Location ui-winui3-fluent2
           try {
             $env:TOTALDROP_FFI_DLL_PATH = (Resolve-Path -LiteralPath "..\target\x86_64-pc-windows-msvc\release\totaldrop_windows_ffi.dll").Path
+            $env:TOTALDROP_TEST_RENDEZVOUS_BIN = (Resolve-Path -LiteralPath (Join-Path $env:RUNNER_TEMP "totaldrop-servers\target\x86_64-pc-windows-msvc\debug\totaldrop-rendezvous.exe")).Path
+            $env:TOTALDROP_TEST_RELAY_BIN = (Resolve-Path -LiteralPath (Join-Path $env:RUNNER_TEMP "totaldrop-servers\target\x86_64-pc-windows-msvc\debug\totaldrop-relay.exe")).Path
             Write-Host "Using native FFI DLL: $($env:TOTALDROP_FFI_DLL_PATH)"
-            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release --filter "FullyQualifiedName!~LoopbackRelayTransferTests" --blame-hang-timeout 2m --verbosity normal
+            Write-Host "Using loopback rendezvous: $($env:TOTALDROP_TEST_RENDEZVOUS_BIN)"
+            Write-Host "Using loopback relay: $($env:TOTALDROP_TEST_RELAY_BIN)"
+            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release --blame-hang-timeout 2m --verbosity normal
             if ($LASTEXITCODE -ne 0) {
               throw "TotalDrop.WinUI.Tests failed with exit code $LASTEXITCODE"
             }
@@ -511,6 +536,26 @@ jobs:
             dist/TotalDrop_*_arm64.msix
             dist/SHA256SUMS
           if-no-files-found: error
+      - name: Build loopback rendezvous & relay servers (ARM64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          servers_dir="${RUNNER_TEMP}/totaldrop-servers"
+          rm -rf "$servers_dir"
+          git init "$servers_dir"
+          for attempt in 1 2 3; do
+            if GIT_TERMINAL_PROMPT=0 git -C "$servers_dir" fetch --depth 1 https://github.com/totaldrop-app/totaldrop-servers.git "$TOTALDROP_SERVERS_SHA"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Failed to fetch totaldrop-servers after 3 attempts" >&2
+              exit 1
+            fi
+            sleep "$((attempt * 2))"
+          done
+          git -C "$servers_dir" checkout --detach FETCH_HEAD
+          env -u CARGO_TARGET_DIR -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
+            cargo build --manifest-path "$servers_dir/Cargo.toml" --locked --target aarch64-pc-windows-msvc -p totaldrop-rendezvous -p totaldrop-relay
       - name: Run headless Windows ARM64 .NET 10 E2E unit & M3 integration tests
         shell: pwsh
         run: |
@@ -519,8 +564,12 @@ jobs:
           Push-Location ui-winui3-fluent2
           try {
             $env:TOTALDROP_FFI_DLL_PATH = (Resolve-Path -LiteralPath "..\target\aarch64-pc-windows-msvc\release\totaldrop_windows_ffi.dll").Path
+            $env:TOTALDROP_TEST_RENDEZVOUS_BIN = (Resolve-Path -LiteralPath (Join-Path $env:RUNNER_TEMP "totaldrop-servers\target\aarch64-pc-windows-msvc\debug\totaldrop-rendezvous.exe")).Path
+            $env:TOTALDROP_TEST_RELAY_BIN = (Resolve-Path -LiteralPath (Join-Path $env:RUNNER_TEMP "totaldrop-servers\target\aarch64-pc-windows-msvc\debug\totaldrop-relay.exe")).Path
             Write-Host "Using native FFI DLL: $($env:TOTALDROP_FFI_DLL_PATH)"
-            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release --filter "FullyQualifiedName!~LoopbackRelayTransferTests" --blame-hang-timeout 2m --verbosity normal
+            Write-Host "Using loopback rendezvous: $($env:TOTALDROP_TEST_RENDEZVOUS_BIN)"
+            Write-Host "Using loopback relay: $($env:TOTALDROP_TEST_RELAY_BIN)"
+            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release --blame-hang-timeout 2m --verbosity normal
             if ($LASTEXITCODE -ne 0) {
               throw "TotalDrop.WinUI.Tests (ARM64) failed with exit code $LASTEXITCODE"
             }
