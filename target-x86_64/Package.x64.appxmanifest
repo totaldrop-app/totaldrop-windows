@@ -159,7 +159,7 @@
             ToastActivatorCLSID="7df2cced-0448-4849-a140-41cd106eaa9b" />
         </desktop:Extension>
 
-        <!-- 6. Windows Terminal / PowerShell / Win+R Execution Alias ("totaldrop") -->
+        <!-- 6. Windows Terminal / Win+R Execution Alias ("totaldrop") -->
         <uap5:Extension
           Category="windows.appExecutionAlias"
           Executable="totaldrop-winui.exe"
