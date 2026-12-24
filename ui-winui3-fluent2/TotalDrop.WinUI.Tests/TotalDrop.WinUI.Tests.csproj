@@ -28,6 +28,7 @@
     <Compile Include="..\Services\ReparsePointInspector.cs" Link="App\Services\ReparsePointInspector.cs" />
     <Compile Include="..\Services\ShellRevealPlanner.cs" Link="App\Services\ShellRevealPlanner.cs" />
     <Compile Include="..\Services\WindowBoundsPlanner.cs" Link="App\Services\WindowBoundsPlanner.cs" />
+    <Compile Include="..\Services\QrPathPlanner.cs" Link="App\Services\QrPathPlanner.cs" />
   </ItemGroup>
 
   <ItemGroup>

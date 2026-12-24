@@ -539,6 +539,99 @@ pub unsafe extern "C" fn totaldrop_win_validate_uri_json(raw_uri: *const c_char)
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct QrCodeDto {
+    uri: String,
+    side: usize,
+    modules: String,
+}
+
+/// Validates a TotalDrop transfer code or link via
+/// [`ValidatedCode::from_user_input`] and returns a QR code module matrix
+/// encoding its canonical `https://totaldrop.app/r#<code>` web URI.
+///
+/// On success, returns `{"uri":"...","side":N,"modules":"01..."}` with
+/// row-major `'1'` (dark) and `'0'` (light) characters. On failure, returns a
+/// structured error envelope (`{"ok":false,"error":{...}}`).
+/// The returned pointer must be released with [`totaldrop_win_string_free`].
+///
+/// # Safety
+///
+/// `raw_code` must either be null (which yields a `null_pointer` error JSON) or
+/// point to a valid NUL-terminated C string for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn totaldrop_win_code_qr_json(raw_code: *const c_char) -> *mut c_char {
+    guard_ffi_json(|| {
+        // SAFETY: Forwarded from this function's safety contract.
+        let code_opt = match unsafe { read_optional_c_str(raw_code) } {
+            Ok(opt) => opt,
+            Err(msg) => {
+                return error_json("invalid_utf8", Some("errorInvalidCode"), None, msg);
+            }
+        };
+        let Some(raw) = code_opt else {
+            return error_json(
+                "null_pointer",
+                Some("errorInvalidCode"),
+                None,
+                "raw_code pointer must not be null",
+            );
+        };
+        let validated = match ValidatedCode::from_user_input(raw) {
+            Ok(v) => v,
+            Err(err) => {
+                return error_json(
+                    uri_error_kind(&err),
+                    Some(err.l10n_key()),
+                    None,
+                    format_uri_error_message(&err),
+                );
+            }
+        };
+        let qr = match qrcode::QrCode::with_error_correction_level(
+            &validated.web_uri,
+            qrcode::EcLevel::M,
+        ) {
+            Ok(code) => code,
+            Err(err) => {
+                return error_json(
+                    "qr_encode_failed",
+                    Some("errorInvalidCode"),
+                    None,
+                    err.to_string(),
+                );
+            }
+        };
+        let side = qr.width();
+        let colors = qr.to_colors();
+        let Some(expected_len) = side.checked_mul(side) else {
+            return error_json(
+                "qr_encode_failed",
+                Some("errorInvalidCode"),
+                None,
+                "QR dimension overflow",
+            );
+        };
+        if side == 0 || colors.len() != expected_len {
+            return error_json(
+                "qr_encode_failed",
+                Some("errorInvalidCode"),
+                None,
+                "QR matrix dimension mismatch",
+            );
+        }
+        let modules: String = colors
+            .iter()
+            .map(|c| if *c == qrcode::Color::Dark { '1' } else { '0' })
+            .collect();
+        serialize_or_error(&QrCodeDto {
+            uri: validated.web_uri,
+            side,
+            modules,
+        })
+    })
+}
+
 /// Validates interactive transfer code input from WinUI 3 via
 /// [`ValidatedCode::from_user_input`].
 ///

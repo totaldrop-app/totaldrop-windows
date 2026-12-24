@@ -141,7 +141,7 @@ STORE_LANGUAGE_ALLOWLIST: dict[str, str] = {
 AUTONYMS: dict[str, str] = {tag: autonym for tag, _, autonym in CANONICAL_STORE_LOCALES}
 RTL_LOCALES: frozenset[str] = frozenset({"ar", "fa", "he", "ur"})
 
-# Explicit Windows-safe ARB key allowlist (zero Linux/Android/non-Windows leakage, zero unshipped QR claims, zero critical security keys).
+# Explicit Windows-safe ARB key allowlist (zero Linux/Android/non-Windows leakage, zero critical security keys).
 DESCRIPTION_ARB_KEYS: tuple[str, ...] = (
     "appTagline",
     "desktopComment",
@@ -191,7 +191,6 @@ PROHIBITED_WORD_TERMS: tuple[str, ...] = (
     "Nautilus",
     "registered trademark",
     "AppContainer",
-    "QR",
 )
 PROHIBITED_WORD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (term, re.compile(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", re.IGNORECASE))

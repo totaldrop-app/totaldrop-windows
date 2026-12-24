@@ -213,6 +213,8 @@ pub struct WindowsUiBundle {
     pub send_add_failed: String,
     /// Transfer code sharing instructions (`sendCodeHint`).
     pub send_code_hint: String,
+    /// QR code scanning instructions (`sendQrHint`).
+    pub send_qr_hint: String,
     /// Waiting for receiver caption (`sendWaiting`).
     pub send_waiting: String,
     /// Waiting for receiver to accept caption (`sendWaitingAccept`).
@@ -728,6 +730,7 @@ impl WindowsLocalizer {
             send_preparing: t("sendPreparing"),
             send_add_failed: t("sendAddFailed"),
             send_code_hint: t("sendCodeHint"),
+            send_qr_hint: t("sendQrHint"),
             send_waiting: t("sendWaiting"),
             send_waiting_accept: t("sendWaitingAccept"),
             send_copied: t("sendCopied"),

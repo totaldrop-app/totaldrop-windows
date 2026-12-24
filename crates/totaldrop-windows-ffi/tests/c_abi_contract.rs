@@ -16,20 +16,20 @@ use totaldrop_windows_bridge::{
 use totaldrop_windows_ffi::{
     APP_VERSION, CORE_VERSION, FFI_ERR_INVALID_ARG, FFI_ERR_INVALID_HANDLE, FFI_ERR_INVALID_UTF8,
     FFI_ERR_NULL_POINTER, FFI_OK, MSIX_VERSION, totaldrop_win_code_completions_json,
-    totaldrop_win_extract_clipboard_code_json, totaldrop_win_format_bytes_json,
-    totaldrop_win_format_message_json, totaldrop_win_format_percent_json,
-    totaldrop_win_receive_accept_files, totaldrop_win_receive_accept_text,
-    totaldrop_win_receive_connect_start, totaldrop_win_receive_decline,
-    totaldrop_win_router_create, totaldrop_win_router_destroy, totaldrop_win_router_drain_ndjson,
-    totaldrop_win_router_ingest_ipc_bytes_json, totaldrop_win_router_set_activity_json,
-    totaldrop_win_router_set_animations_json, totaldrop_win_router_update_locale_json,
-    totaldrop_win_sanitize_filename_json, totaldrop_win_sanitize_text_json,
-    totaldrop_win_send_files_start, totaldrop_win_send_text_start, totaldrop_win_session_cancel,
-    totaldrop_win_session_destroy, totaldrop_win_session_poll_events_ndjson,
-    totaldrop_win_shutdown, totaldrop_win_string_free, totaldrop_win_ui_bundle_json,
-    totaldrop_win_validate_input_json, totaldrop_win_validate_paths_json,
-    totaldrop_win_validate_server_url_json, totaldrop_win_validate_uri_json,
-    totaldrop_win_version_json,
+    totaldrop_win_code_qr_json, totaldrop_win_extract_clipboard_code_json,
+    totaldrop_win_format_bytes_json, totaldrop_win_format_message_json,
+    totaldrop_win_format_percent_json, totaldrop_win_receive_accept_files,
+    totaldrop_win_receive_accept_text, totaldrop_win_receive_connect_start,
+    totaldrop_win_receive_decline, totaldrop_win_router_create, totaldrop_win_router_destroy,
+    totaldrop_win_router_drain_ndjson, totaldrop_win_router_ingest_ipc_bytes_json,
+    totaldrop_win_router_set_activity_json, totaldrop_win_router_set_animations_json,
+    totaldrop_win_router_update_locale_json, totaldrop_win_sanitize_filename_json,
+    totaldrop_win_sanitize_text_json, totaldrop_win_send_files_start,
+    totaldrop_win_send_text_start, totaldrop_win_session_cancel, totaldrop_win_session_destroy,
+    totaldrop_win_session_poll_events_ndjson, totaldrop_win_shutdown, totaldrop_win_string_free,
+    totaldrop_win_ui_bundle_json, totaldrop_win_validate_input_json,
+    totaldrop_win_validate_paths_json, totaldrop_win_validate_server_url_json,
+    totaldrop_win_validate_uri_json, totaldrop_win_version_json,
 };
 
 type TestResult = Result<(), Box<dyn StdError>>;
@@ -286,8 +286,8 @@ fn ui_bundle_json_preserves_m1_29_fields_and_adds_m2_full_l10n_coverage() -> Tes
         .ok_or("WindowsUiBundle must serialize as a JSON object")?;
     assert_eq!(
         obj.len(),
-        111,
-        "WindowsUiBundle must serialize all 29 M1 + 82 M2 DTO fields"
+        112,
+        "WindowsUiBundle must serialize all 29 M1 + 82 M2 + 1 QR DTO fields"
     );
     assert!(
         obj.get("settings_send_to")
@@ -2519,6 +2519,63 @@ fn router_u8_bool_abi_and_paths_json_size_cap() -> TestResult {
         let res =
             decode_and_free(unsafe { totaldrop_win_validate_server_url_json(c_url.as_ptr()) })?;
         assert_strict_four_field_error(&res, "bad_server", Some("errorBadServer"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn code_qr_json_validates_and_encodes_web_uri() -> TestResult {
+    // Null pointer fails closed with structured null_pointer error JSON.
+    // SAFETY: Null pointer is explicitly handled by the function contract.
+    let null_err = decode_and_free(unsafe { totaldrop_win_code_qr_json(ptr::null()) })?;
+    assert_strict_four_field_error(&null_err, "null_pointer", Some("errorInvalidCode"))?;
+
+    // Arbitrary phishing URL is rejected rather than rendered as a QR code.
+    let evil = c_str("https://evil.example/r#7-harbor-rocket")?;
+    // SAFETY: `evil` is a live NUL-terminated CString.
+    let evil_err = decode_and_free(unsafe { totaldrop_win_code_qr_json(evil.as_ptr()) })?;
+    assert_eq!(evil_err.get("ok").and_then(Value::as_bool), Some(false));
+
+    // Valid bare code and protocol URI both normalize to the canonical web URI.
+    for input in [
+        "7-harbor-rocket",
+        "totaldrop://r/7-harbor-rocket",
+        "https://totaldrop.app/r#7-harbor-rocket",
+    ] {
+        let raw = c_str(input)?;
+        // SAFETY: `raw` is a live NUL-terminated CString.
+        let ok = decode_and_free(unsafe { totaldrop_win_code_qr_json(raw.as_ptr()) })?;
+        assert_eq!(
+            ok.get("uri").and_then(Value::as_str),
+            Some("https://totaldrop.app/r#7-harbor-rocket")
+        );
+        let side = ok
+            .get("side")
+            .and_then(Value::as_u64)
+            .ok_or("missing QR side")?;
+        let modules = ok
+            .get("modules")
+            .and_then(Value::as_str)
+            .ok_or("missing QR modules")?;
+        assert!((21..=177).contains(&side), "unexpected QR side {side}");
+        assert_eq!(modules.len() as u64, side * side);
+        assert!(modules.bytes().all(|b| b == b'0' || b == b'1'));
+        assert!(modules.contains('0') && modules.contains('1'));
+    }
+
+    // Check localized send_qr_hint is populated in Turkish and Arabic bundles.
+    for (lang, region) in [("tr", "tr-TR"), ("ar", "ar-EG")] {
+        let c_lang = c_str(lang)?;
+        let c_region = c_str(region)?;
+        // SAFETY: Both pointers are live NUL-terminated CStrings; null version uses APP_VERSION.
+        let bundle = decode_and_free(unsafe {
+            totaldrop_win_ui_bundle_json(c_lang.as_ptr(), c_region.as_ptr(), ptr::null())
+        })?;
+        let hint = bundle
+            .get("send_qr_hint")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(!hint.trim().is_empty(), "empty send_qr_hint for {lang}");
     }
     Ok(())
 }

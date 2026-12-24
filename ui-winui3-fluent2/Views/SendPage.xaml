@@ -104,6 +104,15 @@
                         <Setter Target="CreateCodeButton.(Grid.ColumnSpan)" Value="1" />
                         <Setter Target="CreateCodeButton.HorizontalAlignment" Value="Right" />
                         <Setter Target="CreateCodeButton.VerticalAlignment" Value="Center" />
+                        <Setter Target="CodeDetailsPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="CodeDetailsPanel.(Grid.Column)" Value="0" />
+                        <Setter Target="CodeDetailsPanel.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="QrCodePanel.(Grid.Row)" Value="0" />
+                        <Setter Target="QrCodePanel.(Grid.Column)" Value="1" />
+                        <Setter Target="QrCodePanel.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="QrCodePanel.Margin" Value="16,0,0,0" />
+                        <Setter Target="QrCodePanel.HorizontalAlignment" Value="Right" />
+                        <Setter Target="QrCodePanel.VerticalAlignment" Value="Center" />
                         <Setter Target="CodeActionsGrid.HorizontalAlignment" Value="Stretch" />
                         <Setter Target="CodeActionsGrid.ColumnSpacing" Value="8" />
                         <Setter Target="CodeActionsGrid.RowSpacing" Value="0" />
@@ -152,6 +161,15 @@
                         <Setter Target="CreateCodeButton.(Grid.ColumnSpan)" Value="2" />
                         <Setter Target="CreateCodeButton.HorizontalAlignment" Value="Stretch" />
                         <Setter Target="CreateCodeButton.VerticalAlignment" Value="Stretch" />
+                        <Setter Target="CodeDetailsPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="CodeDetailsPanel.(Grid.Column)" Value="0" />
+                        <Setter Target="CodeDetailsPanel.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="QrCodePanel.(Grid.Row)" Value="1" />
+                        <Setter Target="QrCodePanel.(Grid.Column)" Value="0" />
+                        <Setter Target="QrCodePanel.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="QrCodePanel.Margin" Value="0,16,0,0" />
+                        <Setter Target="QrCodePanel.HorizontalAlignment" Value="Center" />
+                        <Setter Target="QrCodePanel.VerticalAlignment" Value="Top" />
                         <Setter Target="CodeActionsGrid.HorizontalAlignment" Value="Stretch" />
                         <Setter Target="CodeActionsGrid.ColumnSpacing" Value="0" />
                         <Setter Target="CodeActionsGrid.RowSpacing" Value="8" />
@@ -591,84 +609,141 @@
                     AutomationProperties.LandmarkType="Custom"
                     AutomationProperties.LocalizedLandmarkType="{x:Bind ViewModel.Strings.SendYourCode, Mode=OneWay}"
                     AutomationProperties.Name="{x:Bind ViewModel.Strings.SendYourCode, Mode=OneWay}">
-                    <StackPanel Spacing="12">
-                        <TextBlock
-                            Text="{x:Bind ViewModel.Strings.SendYourCode, Mode=OneWay}"
-                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                            TextWrapping="Wrap"
-                            IsTextScaleFactorEnabled="True" />
+                    <Grid x:Name="CodeCardGrid">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-                        <TextBlock
-                            x:Name="TransferCodeTextBlock"
-                            Text="{x:Bind ViewModel.TransferCode, Mode=OneWay}"
-                            FlowDirection="LeftToRight"
-                            Language="en-US"
-                            IsTextSelectionEnabled="True"
-                            Style="{StaticResource SubtitleTextBlockStyle}"
-                            FontFamily="Cascadia Mono, Consolas"
-                            TextWrapping="Wrap"
-                            IsTextScaleFactorEnabled="True"
-                            AutomationProperties.LiveSetting="Assertive"
-                            AutomationProperties.Name="{x:Bind ViewModel.TransferCode, Mode=OneWay}" />
-
-                        <TextBlock
-                            Text="{x:Bind ViewModel.Strings.SendCodeHint, Mode=OneWay}"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap"
-                            IsTextScaleFactorEnabled="True" />
-
-                        <StackPanel Spacing="8">
-                            <Grid
-                                x:Name="CodeActionsGrid"
-                                ColumnSpacing="8"
-                                RowSpacing="0"
-                                HorizontalAlignment="Stretch">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Button
-                                    x:Name="CopyCodeButton"
-                                    Grid.Row="0"
-                                    Grid.Column="0"
-                                    HorizontalAlignment="Stretch"
-                                    Click="OnCopyCodeClick"
-                                    AutomationProperties.Name="{x:Bind ViewModel.Strings.SendCopy, Mode=OneWay}">
-                                    <TextBlock
-                                        Text="{x:Bind ViewModel.Strings.SendCopy, Mode=OneWay}"
-                                        TextWrapping="Wrap"
-                                        TextAlignment="Center"
-                                        IsTextScaleFactorEnabled="True" />
-                                </Button>
-                                <Button
-                                    x:Name="ShareCodeButton"
-                                    Grid.Row="0"
-                                    Grid.Column="1"
-                                    HorizontalAlignment="Stretch"
-                                    Click="OnShareCodeClick"
-                                    AutomationProperties.Name="{x:Bind ViewModel.Strings.SendShare, Mode=OneWay}">
-                                    <TextBlock
-                                        Text="{x:Bind ViewModel.Strings.SendShare, Mode=OneWay}"
-                                        TextWrapping="Wrap"
-                                        TextAlignment="Center"
-                                        IsTextScaleFactorEnabled="True" />
-                                </Button>
-                            </Grid>
+                        <StackPanel
+                            x:Name="CodeDetailsPanel"
+                            Grid.Row="0"
+                            Grid.Column="0"
+                            Spacing="12"
+                            VerticalAlignment="Center">
                             <TextBlock
-                                Text="{x:Bind ViewModel.Strings.SendCopied, Mode=OneWay}"
-                                Visibility="{x:Bind ViewModel.CopiedFeedbackVisibility, Mode=OneWay}"
+                                Text="{x:Bind ViewModel.Strings.SendYourCode, Mode=OneWay}"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                TextWrapping="Wrap"
+                                IsTextScaleFactorEnabled="True" />
+
+                            <TextBlock
+                                x:Name="TransferCodeTextBlock"
+                                Text="{x:Bind ViewModel.TransferCode, Mode=OneWay}"
+                                FlowDirection="LeftToRight"
+                                Language="en-US"
+                                IsTextSelectionEnabled="True"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                FontFamily="Cascadia Mono, Consolas"
+                                TextWrapping="Wrap"
+                                IsTextScaleFactorEnabled="True"
+                                AutomationProperties.LiveSetting="Assertive"
+                                AutomationProperties.Name="{x:Bind ViewModel.TransferCode, Mode=OneWay}" />
+
+                            <TextBlock
+                                Text="{x:Bind ViewModel.Strings.SendCodeHint, Mode=OneWay}"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextWrapping="Wrap"
-                                IsTextScaleFactorEnabled="True"
-                                AutomationProperties.LiveSetting="Polite" />
+                                IsTextScaleFactorEnabled="True" />
+
+                            <StackPanel Spacing="8">
+                                <Grid
+                                    x:Name="CodeActionsGrid"
+                                    ColumnSpacing="8"
+                                    RowSpacing="0"
+                                    HorizontalAlignment="Stretch">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button
+                                        x:Name="CopyCodeButton"
+                                        Grid.Row="0"
+                                        Grid.Column="0"
+                                        HorizontalAlignment="Stretch"
+                                        Click="OnCopyCodeClick"
+                                        AutomationProperties.Name="{x:Bind ViewModel.Strings.SendCopy, Mode=OneWay}">
+                                        <TextBlock
+                                            Text="{x:Bind ViewModel.Strings.SendCopy, Mode=OneWay}"
+                                            TextWrapping="Wrap"
+                                            TextAlignment="Center"
+                                            IsTextScaleFactorEnabled="True" />
+                                    </Button>
+                                    <Button
+                                        x:Name="ShareCodeButton"
+                                        Grid.Row="0"
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Stretch"
+                                        Click="OnShareCodeClick"
+                                        AutomationProperties.Name="{x:Bind ViewModel.Strings.SendShare, Mode=OneWay}">
+                                        <TextBlock
+                                            Text="{x:Bind ViewModel.Strings.SendShare, Mode=OneWay}"
+                                            TextWrapping="Wrap"
+                                            TextAlignment="Center"
+                                            IsTextScaleFactorEnabled="True" />
+                                    </Button>
+                                </Grid>
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.Strings.SendCopied, Mode=OneWay}"
+                                    Visibility="{x:Bind ViewModel.CopiedFeedbackVisibility, Mode=OneWay}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextWrapping="Wrap"
+                                    IsTextScaleFactorEnabled="True"
+                                    AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
                         </StackPanel>
-                    </StackPanel>
+
+                        <StackPanel
+                            x:Name="QrCodePanel"
+                            Grid.Row="0"
+                            Grid.Column="1"
+                            Margin="16,0,0,0"
+                            Spacing="8"
+                            MaxWidth="168"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Visibility="{x:Bind ViewModel.QrVisibility, Mode=OneWay}"
+                            AutomationProperties.Name="{x:Bind ViewModel.Strings.SendQrHint, Mode=OneWay}">
+                            <!-- ISO/IEC 18004 4-module quiet zone is built inside QrCodeCanvas so QR stays scannable in Dark and High Contrast themes -->
+                            <Border
+                                Background="#FFFFFF"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="4"
+                                HorizontalAlignment="Center"
+                                FlowDirection="LeftToRight">
+                                <Viewbox
+                                    Width="144"
+                                    Height="144"
+                                    Stretch="Uniform"
+                                    FlowDirection="LeftToRight"
+                                    AutomationProperties.AccessibilityView="Raw">
+                                    <Canvas x:Name="QrCodeCanvas" Width="37" Height="37">
+                                        <Path x:Name="QrCodePath" Fill="#000000" />
+                                    </Canvas>
+                                </Viewbox>
+                            </Border>
+                            <TextBlock
+                                Text="{x:Bind ViewModel.Strings.SendQrHint, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                HorizontalAlignment="Center"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap"
+                                IsTextScaleFactorEnabled="True" />
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Four Verification Words Card (CPace + Noise XXpsk3 + ML-KEM-768) -->
