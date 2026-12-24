@@ -88,7 +88,7 @@
       "milestone": "M2",
       "env": "windows-interactive-wack",
       "status": "WINDOWS_ONLY_READY",
-      "preconditions": "Packaged M2 app at default window size (720x640) under German (de) or Finnish (fi) locale.",
+      "preconditions": "Packaged M2 app at default window size (520x680) under German (de) or Finnish (fi) locale.",
       "inputs": "Set Windows UISettings.TextScaleFactor = 2.25 (225%) and walk UIA bounding rectangles across Send, Receive, and Settings.",
       "exact_oracle": "All labels wrap cleanly inside ScrollViewer with zero clipped/zero-width controls and zero overlapping interactive button bounding rectangles.",
       "verification_evidence_required": "UIA BoundingRectangle intersection check report + 225% scale screenshots."

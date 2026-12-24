@@ -77,8 +77,12 @@
         </Storyboard>
     </Page.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Spacing="16" MaxWidth="640">
+    <ScrollViewer
+        VerticalScrollBarVisibility="Auto"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalContentAlignment="Stretch">
+        <Grid HorizontalAlignment="Stretch">
+            <StackPanel Spacing="16" MaxWidth="520" HorizontalAlignment="Stretch">
 
             <TextBlock
                 Text="{x:Bind ViewModel.Strings.ReceiveTitle, Mode=OneWay}"
@@ -679,6 +683,7 @@
                 </StackPanel>
             </Border>
 
-        </StackPanel>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </Page>

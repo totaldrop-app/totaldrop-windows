@@ -199,7 +199,7 @@
                 <InfoBar
                     x:Name="BusyNoticeInfoBar"
                     Grid.Row="0"
-                    Margin="24,12,24,0"
+                    Margin="20,12,20,0"
                     Severity="Informational"
                     IsClosable="True"
                     IsOpen="{x:Bind IsBusyNoticeOpen, Mode=TwoWay}"
@@ -211,7 +211,7 @@
                 <Frame
                     x:Name="ContentFrame"
                     Grid.Row="1"
-                    Padding="24,16,24,24" />
+                    Padding="20,16,20,24" />
             </Grid>
         </NavigationView>
     </Grid>

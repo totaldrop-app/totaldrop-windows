@@ -593,14 +593,14 @@ public sealed class WindowsShellIntegrationTests
         Assert.False(WindowBoundsPlanner.IsValidSavedBounds(new WindowBounds(0, 0, 20000, 20000)));
         Assert.False(WindowBoundsPlanner.IsValidSavedBounds(new WindowBounds(40000, 0, 800, 700)));
 
-        Assert.Equal((1080, 960), WindowBoundsPlanner.ComputeDefaultSize(1.5));
-        Assert.Equal((720, 640), WindowBoundsPlanner.ComputeDefaultSize(double.NaN));
-        Assert.Equal((3600, 3200), WindowBoundsPlanner.ComputeDefaultSize(5.0));
+        Assert.Equal((780, 1020), WindowBoundsPlanner.ComputeDefaultSize(1.5));
+        Assert.Equal((520, 680), WindowBoundsPlanner.ComputeDefaultSize(double.NaN));
+        Assert.Equal((2600, 3400), WindowBoundsPlanner.ComputeDefaultSize(5.0));
 
         // Minimum window size scales with DPI and clamps to compact display work area.
-        Assert.Equal((480, 440), WindowBoundsPlanner.ComputeMinimumSize(1.0));
-        Assert.Equal((720, 660), WindowBoundsPlanner.ComputeMinimumSize(1.5));
-        Assert.Equal((480, 440), WindowBoundsPlanner.ComputeMinimumSize(double.NaN));
+        Assert.Equal((420, 560), WindowBoundsPlanner.ComputeMinimumSize(1.0));
+        Assert.Equal((630, 840), WindowBoundsPlanner.ComputeMinimumSize(1.5));
+        Assert.Equal((420, 560), WindowBoundsPlanner.ComputeMinimumSize(double.NaN));
         Assert.Equal((400, 360), WindowBoundsPlanner.ComputeMinimumSize(1.5, new WindowRect(0, 0, 400, 360)));
 
         // Disconnected monitor off to the far right gets clamped strictly inside primary 1920x1040 work area.
@@ -624,10 +624,10 @@ public sealed class WindowsShellIntegrationTests
         // Default centering when saved is null (including negative left monitor).
         WindowRect leftMonitor = new(-1920, 0, 1920, 1040);
         WindowBounds centeredLeft = WindowBoundsPlanner.ClampToWorkArea(null, leftMonitor, dpiScale: 1.0);
-        Assert.Equal(-1320, centeredLeft.X);
-        Assert.Equal(200, centeredLeft.Y);
-        Assert.Equal(720, centeredLeft.Width);
-        Assert.Equal(640, centeredLeft.Height);
+        Assert.Equal(-1220, centeredLeft.X);
+        Assert.Equal(180, centeredLeft.Y);
+        Assert.Equal(520, centeredLeft.Width);
+        Assert.Equal(680, centeredLeft.Height);
         Assert.True(WindowBoundsPlanner.IsValidSavedBounds(centeredLeft));
 
         WindowBounds savedOnLeft = new(-1800, 60, 820, 700);
