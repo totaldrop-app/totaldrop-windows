@@ -190,5 +190,7 @@
   "receiveScanQrHint": "将相机对准发送方屏幕上的二维码。",
   "receiveCameraDenied": "未允许访问相机。您仍可输入或粘贴代码。",
   "receiveCameraUnavailable": "此设备没有可用相机。请改为输入或粘贴代码。",
-  "receiveWith": "用 TotalDrop 接收"
+  "receiveWith": "用 TotalDrop 接收",
+  "settingsSendTo": "文件资源管理器“发送到”菜单",
+  "settingsSendToBody": "将 TotalDrop 添加到文件资源管理器右键“发送到”菜单，以便直接从任意文件夹发送文件。"
 }

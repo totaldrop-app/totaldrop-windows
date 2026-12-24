@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Rikta kameran mot QR-koden på avsändarens skärm.",
   "receiveCameraDenied": "Kameraåtkomst tilläts inte. Du kan fortfarande skriva eller klistra in koden.",
   "receiveCameraUnavailable": "Ingen kamera är tillgänglig på den här enheten. Skriv eller klistra in koden i stället.",
-  "receiveWith": "Ta emot med TotalDrop"
+  "receiveWith": "Ta emot med TotalDrop",
+  "settingsSendTo": "Menyn Skicka till i Utforskaren",
+  "settingsSendToBody": "Lägger till TotalDrop i högerklicksmenyn Skicka till i Utforskaren så att du kan skicka filer direkt från valfri mapp."
 }

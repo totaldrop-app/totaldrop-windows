@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>सहेजें</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>फ़ाइल एक्सप्लोरर 'भेजें' मेनू</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>फ़ाइल एक्सप्लोरर के राइट-क्लिक 'भेजें' मेनू में TotalDrop जोड़ता है ताकि आप किसी भी फ़ोल्डर से सीधे फ़ाइलें भेज सकें।</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>संपर्क सर्वर</value>
   </data>

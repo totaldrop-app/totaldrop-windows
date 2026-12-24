@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Kaydet</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>Dosya Gezgini 'Gönder' menüsü</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Herhangi bir klasörde dosyalara sağ tıklayıp Gönder menüsünden doğrudan TotalDrop ile paylaşmak için kısayol ekler.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Buluşma sunucusu</value>
   </data>

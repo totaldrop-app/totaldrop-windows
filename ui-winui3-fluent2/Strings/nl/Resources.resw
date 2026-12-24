@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Opslaan</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>Menu 'Kopiëren naar' in Verkenner</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Voegt TotalDrop toe aan het rechtermuisknopmenu 'Kopiëren naar' in Verkenner, zodat je bestanden direct vanuit elke map kunt versturen.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Ontmoetingsserver</value>
   </data>

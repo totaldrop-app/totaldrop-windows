@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Uložit</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>Nabídka Odeslat v Průzkumníku souborů</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Přidá TotalDrop do kontextové nabídky Odeslat v Průzkumníku souborů, abyste mohli posílat soubory přímo z libovolné složky.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Server pro navázání spojení</value>
   </data>

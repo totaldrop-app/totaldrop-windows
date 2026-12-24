@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Hifadhi</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>Menyu ya 'Tuma kwa' ya File Explorer</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Huongeza TotalDrop kwenye menyu ya kubofya kulia ya 'Tuma kwa' katika File Explorer ili uweze kutuma faili moja kwa moja kutoka kwenye folda yoyote.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Seva ya kukutanisha</value>
   </data>

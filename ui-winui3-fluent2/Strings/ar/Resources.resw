@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>حفظ</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>قائمة «إرسال إلى» في مستكشف الملفات</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>يضيف TotalDrop إلى قائمة «إرسال إلى» عند النقر بزر الفأرة الأيمن في مستكشف الملفات لإرسال الملفات مباشرةً من أي مجلد.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>خادم الالتقاء</value>
   </data>

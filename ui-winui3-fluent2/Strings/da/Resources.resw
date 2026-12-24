@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Gem</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>Send til-menuen i Stifinder</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Tilføjer TotalDrop til højrekliksmenuen Send til i Stifinder, så du kan sende filer direkte fra enhver mappe.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Mødeserver</value>
   </data>

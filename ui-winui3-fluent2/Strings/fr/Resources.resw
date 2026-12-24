@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Enregistrer</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>Menu « Envoyer vers » de l’Explorateur de fichiers</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Ajoute TotalDrop au menu contextuel « Envoyer vers » de l’Explorateur de fichiers pour envoyer des fichiers directement depuis n’importe quel dossier.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Serveur de rendez-vous</value>
   </data>

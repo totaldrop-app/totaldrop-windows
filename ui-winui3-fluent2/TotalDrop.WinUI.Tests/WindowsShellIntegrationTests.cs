@@ -1225,6 +1225,10 @@ public sealed class WindowsShellIntegrationTests
             Assert.NotNull(bundle);
             string expected = bundle.ExplorerSendWith.Trim();
             Assert.Equal(expected, WindowsSendToService.SanitizeShortcutVerb(expected));
+            Assert.False(string.IsNullOrWhiteSpace(bundle.SettingsSendTo));
+            Assert.NotEqual("settingsSendTo", bundle.SettingsSendTo);
+            Assert.False(string.IsNullOrWhiteSpace(bundle.SettingsSendToBody));
+            Assert.NotEqual("settingsSendToBody", bundle.SettingsSendToBody);
         }
     }
 

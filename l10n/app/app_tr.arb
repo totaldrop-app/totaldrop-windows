@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Kamerayı gönderenin ekranındaki QR koda tutun.",
   "receiveCameraDenied": "Kamera izni verilmedi. Kodu yine yazabilir ya da yapıştırabilirsiniz.",
   "receiveCameraUnavailable": "Bu cihazda kullanılabilir kamera yok. Bunun yerine kodu yazın ya da yapıştırın.",
-  "receiveWith": "TotalDrop ile al"
+  "receiveWith": "TotalDrop ile al",
+  "settingsSendTo": "Dosya Gezgini 'Gönder' menüsü",
+  "settingsSendToBody": "Herhangi bir klasörde dosyalara sağ tıklayıp Gönder menüsünden doğrudan TotalDrop ile paylaşmak için kısayol ekler."
 }

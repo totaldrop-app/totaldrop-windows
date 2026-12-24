@@ -74,7 +74,7 @@ public sealed record BridgeErrorEnvelopeDto(
 
 /// <summary>
 /// DTO mirror of <c>totaldrop_windows_bridge::l10n::WindowsUiBundle</c>
-/// (29 Phase 1 fields preserved verbatim + 80 Phase 2 fields = 109 total).
+/// (29 Phase 1 fields preserved verbatim + 82 Phase 2 fields = 111 total).
 /// </summary>
 public sealed record BridgeUiBundleDto(
     string LanguageTag,
@@ -169,6 +169,8 @@ public sealed record BridgeUiBundleDto(
     string SettingsAboutBody,
     string SettingsPrivacy,
     string SettingsPrivacyBody,
+    string SettingsSendTo,
+    string SettingsSendToBody,
     string PrivacyMode,
     string PrivacyModeHint,
     string PrivacyModeConfirmTitle,

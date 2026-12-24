@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Ret kameraet mod QR-koden på afsenderens skærm.",
   "receiveCameraDenied": "Kameraadgang blev ikke tilladt. Du kan stadig skrive eller indsætte koden.",
   "receiveCameraUnavailable": "Der er intet kamera tilgængeligt på denne enhed. Skriv eller indsæt koden i stedet.",
-  "receiveWith": "Modtag med TotalDrop"
+  "receiveWith": "Modtag med TotalDrop",
+  "settingsSendTo": "Send til-menuen i Stifinder",
+  "settingsSendToBody": "Tilføjer TotalDrop til højrekliksmenuen Send til i Stifinder, så du kan sende filer direkte fra enhver mappe."
 }

@@ -138,6 +138,8 @@ public sealed partial class UiStringsViewModel : ObservableViewModel, INotificat
     private string _settingsAboutBody = string.Empty;
     private string _settingsPrivacy = string.Empty;
     private string _settingsPrivacyBody = string.Empty;
+    private string _settingsSendTo = string.Empty;
+    private string _settingsSendToBody = string.Empty;
     private string _privacyMode = string.Empty;
     private string _privacyModeHint = string.Empty;
     private string _privacyModeConfirmTitle = string.Empty;
@@ -251,6 +253,8 @@ public sealed partial class UiStringsViewModel : ObservableViewModel, INotificat
     public string SettingsAboutBody { get => _settingsAboutBody; private set => SetField(ref _settingsAboutBody, value); }
     public string SettingsPrivacy { get => _settingsPrivacy; private set => SetField(ref _settingsPrivacy, value); }
     public string SettingsPrivacyBody { get => _settingsPrivacyBody; private set => SetField(ref _settingsPrivacyBody, value); }
+    public string SettingsSendTo { get => _settingsSendTo; private set => SetField(ref _settingsSendTo, value); }
+    public string SettingsSendToBody { get => _settingsSendToBody; private set => SetField(ref _settingsSendToBody, value); }
     public string PrivacyMode { get => _privacyMode; private set => SetField(ref _privacyMode, value); }
     public string PrivacyModeHint { get => _privacyModeHint; private set => SetField(ref _privacyModeHint, value); }
     public string PrivacyModeConfirmTitle { get => _privacyModeConfirmTitle; private set => SetField(ref _privacyModeConfirmTitle, value); }
@@ -366,6 +370,8 @@ public sealed partial class UiStringsViewModel : ObservableViewModel, INotificat
         SettingsAboutBody = bundle.SettingsAboutBody;
         SettingsPrivacy = bundle.SettingsPrivacy;
         SettingsPrivacyBody = bundle.SettingsPrivacyBody;
+        SettingsSendTo = bundle.SettingsSendTo;
+        SettingsSendToBody = bundle.SettingsSendToBody;
         PrivacyMode = bundle.PrivacyMode;
         PrivacyModeHint = bundle.PrivacyModeHint;
         PrivacyModeConfirmTitle = bundle.PrivacyModeConfirmTitle;

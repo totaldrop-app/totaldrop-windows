@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Namiřte fotoaparát na QR kód na obrazovce odesílatele.",
   "receiveCameraDenied": "Přístup k fotoaparátu nebyl povolen. Kód můžete dál napsat nebo vložit.",
   "receiveCameraUnavailable": "Na tomto zařízení není dostupný fotoaparát. Kód napište nebo vložte.",
-  "receiveWith": "Přijmout přes TotalDrop"
+  "receiveWith": "Přijmout přes TotalDrop",
+  "settingsSendTo": "Nabídka Odeslat v Průzkumníku souborů",
+  "settingsSendToBody": "Přidá TotalDrop do kontextové nabídky Odeslat v Průzkumníku souborů, abyste mohli posílat soubory přímo z libovolné složky."
 }

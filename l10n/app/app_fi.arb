@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Osoita kameralla lähettäjän näytöllä näkyvää QR-koodia.",
   "receiveCameraDenied": "Kameran käyttöä ei sallittu. Voit silti kirjoittaa tai liittää koodin.",
   "receiveCameraUnavailable": "Tässä laitteessa ei ole käytettävää kameraa. Kirjoita tai liitä koodi sen sijaan.",
-  "receiveWith": "Vastaanota TotalDropilla"
+  "receiveWith": "Vastaanota TotalDropilla",
+  "settingsSendTo": "Resurssienhallinnan Lähetä kohteeseen -valikko",
+  "settingsSendToBody": "Lisää TotalDropin Resurssienhallinnan hiiren kakkospainikkeen Lähetä kohteeseen -valikkoon, jotta voit lähettää tiedostoja suoraan mistä tahansa kansiosta."
 }

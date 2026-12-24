@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Richt de camera op de QR-code op het scherm van de verzender.",
   "receiveCameraDenied": "Cameratoegang is niet toegestaan. U kunt de code nog steeds typen of plakken.",
   "receiveCameraUnavailable": "Er is geen camera beschikbaar op dit apparaat. Typ of plak in plaats daarvan de code.",
-  "receiveWith": "Ontvangen met TotalDrop"
+  "receiveWith": "Ontvangen met TotalDrop",
+  "settingsSendTo": "Menu 'Kopiëren naar' in Verkenner",
+  "settingsSendToBody": "Voegt TotalDrop toe aan het rechtermuisknopmenu 'Kopiëren naar' in Verkenner, zodat je bestanden direct vanuit elke map kunt versturen."
 }

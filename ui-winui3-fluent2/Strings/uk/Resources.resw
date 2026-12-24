@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Зберегти</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>Меню «Надіслати» у Провіднику</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Додає TotalDrop до контекстного меню «Надіслати» у Провіднику, щоб надсилати файли безпосередньо з будь-якої папки.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Сервер зустрічі</value>
   </data>

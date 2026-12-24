@@ -190,5 +190,7 @@
   "receiveScanQrHint": "כוון את המצלמה אל קוד ה-QR שעל מסך השולח.",
   "receiveCameraDenied": "הגישה למצלמה לא אושרה. עדיין אפשר להקליד או להדביק את הקוד.",
   "receiveCameraUnavailable": "אין מצלמה זמינה במכשיר זה. הקלד או הדבק את הקוד במקום זאת.",
-  "receiveWith": "קבלה עם TotalDrop"
+  "receiveWith": "קבלה עם TotalDrop",
+  "settingsSendTo": "תפריט 'שלח אל' בסייר הקבצים",
+  "settingsSendToBody": "מוסיף את TotalDrop לתפריט הלחיצה הימנית 'שלח אל' בסייר הקבצים כדי לשלוח קבצים ישירות מכל תיקייה."
 }
