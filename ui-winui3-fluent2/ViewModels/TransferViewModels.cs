@@ -61,6 +61,7 @@ public sealed partial class UiStringsViewModel : ObservableViewModel, INotificat
     private string _sendYourCode = string.Empty;
     private string _sendCopy = string.Empty;
     private string _sendShare = string.Empty;
+    private string _sendQrHint = string.Empty;
     private string _receiveTitle = string.Empty;
     private string _receiveCodeLabel = string.Empty;
     private string _receiveCodeHint = "7-harbor-rocket";
@@ -176,6 +177,7 @@ public sealed partial class UiStringsViewModel : ObservableViewModel, INotificat
     public string SendYourCode { get => _sendYourCode; private set => SetField(ref _sendYourCode, value); }
     public string SendCopy { get => _sendCopy; private set => SetField(ref _sendCopy, value); }
     public string SendShare { get => _sendShare; private set => SetField(ref _sendShare, value); }
+    public string SendQrHint { get => _sendQrHint; private set => SetField(ref _sendQrHint, value); }
     public string ReceiveTitle { get => _receiveTitle; private set => SetField(ref _receiveTitle, value); }
     public string ReceiveCodeLabel { get => _receiveCodeLabel; private set => SetField(ref _receiveCodeLabel, value); }
     public string ReceiveCodeHint { get => _receiveCodeHint; private set => SetField(ref _receiveCodeHint, value); }
@@ -292,6 +294,7 @@ public sealed partial class UiStringsViewModel : ObservableViewModel, INotificat
         SendYourCode = bundle.SendYourCode;
         SendCopy = bundle.SendCopy;
         SendShare = bundle.SendShare;
+        SendQrHint = bundle.SendQrHint;
         ReceiveTitle = bundle.ReceiveTitle;
         ReceiveCodeLabel = bundle.ReceiveCodeLabel;
         ReceiveCodeHint = bundle.ReceiveCodeHint;
@@ -649,6 +652,9 @@ public sealed partial class SendViewModel : ObservableViewModel
     private string _textClipboardNotice = string.Empty;
     private string _transferCode = string.Empty;
     private string _transferWebUri = string.Empty;
+    private int _qrSide;
+    private string _qrModules = string.Empty;
+    private string _qrUri = string.Empty;
     private string _shareText = string.Empty;
     private bool _copiedFeedbackVisible;
     private string _verificationWords = string.Empty;
@@ -883,6 +889,36 @@ public sealed partial class SendViewModel : ObservableViewModel
         set => SetField(ref _transferWebUri, value);
     }
 
+    public int QrSide
+    {
+        get => _qrSide;
+        private set
+        {
+            if (SetField(ref _qrSide, value))
+            {
+                NotifyChanged(nameof(QrVisibility));
+            }
+        }
+    }
+
+    public string QrModules
+    {
+        get => _qrModules;
+        private set
+        {
+            if (SetField(ref _qrModules, value))
+            {
+                NotifyChanged(nameof(QrVisibility));
+            }
+        }
+    }
+
+    public string QrUri
+    {
+        get => _qrUri;
+        private set => SetField(ref _qrUri, value);
+    }
+
     public string ShareText
     {
         get => _shareText;
@@ -1003,6 +1039,7 @@ public sealed partial class SendViewModel : ObservableViewModel
     public Visibility TextModeVisibility => _phase == SendPhase.Idle && _mode == SendInputMode.Text ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ActiveVisibility => IsTransferRunning ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CodeCardVisibility => !string.IsNullOrEmpty(_transferCode) && IsTransferRunning ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility QrVisibility => _qrSide > 0 && !string.IsNullOrEmpty(_qrModules) && IsTransferRunning ? Visibility.Visible : Visibility.Collapsed;
     public Visibility VerificationVisibility => !string.IsNullOrEmpty(_verificationWords) && IsTransferRunning ? Visibility.Visible : Visibility.Collapsed;
     public Visibility WaitingAcceptVisibility => _phase == SendPhase.Connected ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ProgressVisibility => _phase == SendPhase.Transferring ? Visibility.Visible : Visibility.Collapsed;
@@ -1326,6 +1363,7 @@ public sealed partial class SendViewModel : ObservableViewModel
     {
         TransferCode = string.Empty;
         TransferWebUri = string.Empty;
+        ClearQrCode();
         ShareText = string.Empty;
         CopiedFeedbackVisible = false;
         VerificationWords = string.Empty;
@@ -1353,6 +1391,28 @@ public sealed partial class SendViewModel : ObservableViewModel
                 {
                     TransferCode = ev.Code.DisplayEnglish;
                     TransferWebUri = ev.Code.WebUri;
+                    try
+                    {
+                        if (NativeBridge.TryBuildCodeQr(ev.Code.DisplayEnglish, out QrCodeDto? qr)
+                            && qr is not null)
+                        {
+                            QrSide = qr.Side;
+                            QrModules = qr.Modules;
+                            QrUri = qr.Uri;
+                        }
+                        else
+                        {
+                            ClearQrCode();
+                        }
+                    }
+                    catch (DllNotFoundException)
+                    {
+                        ClearQrCode();
+                    }
+                }
+                else
+                {
+                    ClearQrCode();
                 }
 
                 DoneBytes = 0;
@@ -1461,6 +1521,7 @@ public sealed partial class SendViewModel : ObservableViewModel
 
         TransferCode = string.Empty;
         TransferWebUri = string.Empty;
+        ClearQrCode();
         ShareText = string.Empty;
         CopiedFeedbackVisible = false;
         VerificationWords = string.Empty;
@@ -1479,6 +1540,13 @@ public sealed partial class SendViewModel : ObservableViewModel
         StatusCaption = Strings.SendEmptyHint;
         Phase = SendPhase.Idle;
         NotifyModeAndActionProperties();
+    }
+
+    private void ClearQrCode()
+    {
+        QrSide = 0;
+        QrModules = string.Empty;
+        QrUri = string.Empty;
     }
 
     private void NotifyModeAndActionProperties()
@@ -1502,6 +1570,7 @@ public sealed partial class SendViewModel : ObservableViewModel
         NotifyChanged(nameof(TextModeVisibility));
         NotifyChanged(nameof(ActiveVisibility));
         NotifyChanged(nameof(CodeCardVisibility));
+        NotifyChanged(nameof(QrVisibility));
         NotifyChanged(nameof(VerificationVisibility));
         NotifyChanged(nameof(WaitingAcceptVisibility));
         NotifyChanged(nameof(ProgressVisibility));

@@ -7,11 +7,13 @@ using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using TotalDrop.WinUI.Interop;
 using TotalDrop.WinUI.Services;
 using TotalDrop.WinUI.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
@@ -28,12 +30,16 @@ namespace TotalDrop.WinUI.Views;
 /// </summary>
 public sealed partial class SendPage : Page
 {
+    private const int QrQuietZoneModules = 4;
+
     private readonly UISettings _uiSettings = new();
     private readonly HashSet<TransferItemModel> _measuringDirectories = [];
     private CancellationTokenSource? _measureCts;
+    private SendViewModel? _subscribedVm;
+    private int _renderedQrSide;
+    private string _renderedQrModules = string.Empty;
     private bool _koseAnimating;
     private bool _syncingModeSelector;
-    private SendViewModel? _subscribedViewModel;
     private ContentDialog? _activeCancelDialog;
 
     public SendViewModel ViewModel { get; private set; } = SendViewModel.CreateDesignPlaceholder();
@@ -56,8 +62,9 @@ public sealed partial class SendPage : Page
             SelectedItemsRepeater.ItemsSource = ViewModel.SelectedItems;
         }
 
-        SubscribeViewModelEvents(ViewModel);
+        AttachViewModelEvents(ViewModel);
         SyncModeSelectorBar();
+        UpdateQrCodeVisual();
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -66,9 +73,10 @@ public sealed partial class SendPage : Page
         if (e.Parameter is SendViewModel vm)
         {
             ViewModel = vm;
-            SubscribeViewModelEvents(vm);
+            AttachViewModelEvents(vm);
             Bindings.Update();
             SyncModeSelectorBar();
+            UpdateQrCodeVisual();
             RefreshKoseAnimation();
             if (ViewModel.ActiveSessionId != 0)
             {
@@ -82,6 +90,7 @@ public sealed partial class SendPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        DetachViewModelEvents();
         StopKoseAnimation();
         DismissActiveDialog();
     }
@@ -113,7 +122,7 @@ public sealed partial class SendPage : Page
 
     public void StopTrackingBindings()
     {
-        UnsubscribeViewModelEvents();
+        DetachViewModelEvents();
         CancelDirectoryMeasurement();
         StopKoseAnimation();
         DismissActiveDialog();
@@ -123,31 +132,31 @@ public sealed partial class SendPage : Page
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
         // Active-session FFI polling is owned by MainWindow so tab switches never stall transfers.
-        UnsubscribeViewModelEvents();
+        DetachViewModelEvents();
         SelectedItemsRepeater.ItemsSource = null;
         CancelDirectoryMeasurement();
         StopKoseAnimation();
         DismissActiveDialog();
     }
 
-    private void SubscribeViewModelEvents(SendViewModel vm)
+    private void AttachViewModelEvents(SendViewModel vm)
     {
-        if (ReferenceEquals(_subscribedViewModel, vm))
+        if (ReferenceEquals(_subscribedVm, vm))
         {
             return;
         }
 
-        UnsubscribeViewModelEvents();
-        vm.PropertyChanged += OnViewModelPropertyChanged;
-        _subscribedViewModel = vm;
+        DetachViewModelEvents();
+        _subscribedVm = vm;
+        _subscribedVm.PropertyChanged += OnViewModelPropertyChanged;
     }
 
-    private void UnsubscribeViewModelEvents()
+    private void DetachViewModelEvents()
     {
-        if (_subscribedViewModel is not null)
+        if (_subscribedVm is not null)
         {
-            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-            _subscribedViewModel = null;
+            _subscribedVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedVm = null;
         }
     }
 
@@ -159,6 +168,14 @@ public sealed partial class SendPage : Page
                 or nameof(SendViewModel.IsTextMode))
         {
             SyncModeSelectorBar();
+        }
+
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(SendViewModel.QrSide)
+                or nameof(SendViewModel.QrModules)
+                or nameof(SendViewModel.Phase))
+        {
+            UpdateQrCodeVisual();
         }
     }
 
@@ -179,6 +196,65 @@ public sealed partial class SendPage : Page
         {
             _syncingModeSelector = false;
         }
+    }
+
+    private void UpdateQrCodeVisual()
+    {
+        if (!ViewModel.IsTransferRunning
+            || ViewModel.QrSide <= 0
+            || string.IsNullOrEmpty(ViewModel.QrModules))
+        {
+            if (_renderedQrSide != 0 || _renderedQrModules.Length != 0)
+            {
+                QrCodePath.Data = null;
+                _renderedQrSide = 0;
+                _renderedQrModules = string.Empty;
+            }
+
+            return;
+        }
+
+        if (_renderedQrSide == ViewModel.QrSide
+            && string.Equals(_renderedQrModules, ViewModel.QrModules, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (!QrPathPlanner.TryBuildRuns(ViewModel.QrSide, ViewModel.QrModules, out IReadOnlyList<QrRun> runs))
+        {
+            QrCodePath.Data = null;
+            _renderedQrSide = 0;
+            _renderedQrModules = string.Empty;
+            return;
+        }
+
+        int canvasSize = ViewModel.QrSide + (2 * QrQuietZoneModules);
+        QrCodeCanvas.Width = canvasSize;
+        QrCodeCanvas.Height = canvasSize;
+
+        PathGeometry geometry = new() { FillRule = FillRule.Nonzero };
+        foreach (QrRun run in runs)
+        {
+            double left = run.X + QrQuietZoneModules;
+            double top = run.Y + QrQuietZoneModules;
+            double right = left + run.Width;
+            double bottom = top + 1.0;
+
+            PathFigure figure = new()
+            {
+                StartPoint = new Point(left, top),
+                IsClosed = true,
+                IsFilled = true,
+            };
+            figure.Segments.Add(new LineSegment { Point = new Point(right, top) });
+            figure.Segments.Add(new LineSegment { Point = new Point(right, bottom) });
+            figure.Segments.Add(new LineSegment { Point = new Point(left, bottom) });
+            geometry.Figures.Add(figure);
+        }
+
+        QrCodePath.Data = geometry;
+        _renderedQrSide = ViewModel.QrSide;
+        _renderedQrModules = ViewModel.QrModules;
     }
 
     private void CancelDirectoryMeasurement()

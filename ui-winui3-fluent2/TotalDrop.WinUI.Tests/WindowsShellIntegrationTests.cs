@@ -1392,4 +1392,65 @@ public sealed class WindowsShellIntegrationTests
             targetExecutable: testTarget));
         Assert.Empty(Directory.GetFiles(tmp.Path, "*.lnk"));
     }
+
+    [Fact]
+    public void QrPathPlanner_MergesHorizontalRunsAndRejectsInvalidMatrices()
+    {
+        const int side = 21;
+        char[] cells = Enumerable.Repeat('0', side * side).ToArray();
+        // Row 0: single dark run [0..7), gap, single module [20..21)
+        for (int x = 0; x < 7; x++)
+        {
+            cells[x] = '1';
+        }
+        cells[20] = '1';
+        // Row 20: full dark row
+        for (int x = 0; x < side; x++)
+        {
+            cells[(20 * side) + x] = '1';
+        }
+
+        Assert.True(QrPathPlanner.TryBuildRuns(side, new string(cells), out IReadOnlyList<QrRun> runs));
+        Assert.Equal(3, runs.Count);
+        Assert.Equal(new QrRun(0, 0, 7), runs[0]);
+        Assert.Equal(new QrRun(20, 0, 1), runs[1]);
+        Assert.Equal(new QrRun(0, 20, side), runs[2]);
+
+        // Reject out-of-range dimensions, null/empty, mismatched length, and non-binary characters.
+        Assert.False(QrPathPlanner.TryBuildRuns(20, new string('0', 20 * 20), out IReadOnlyList<QrRun> small));
+        Assert.Empty(small);
+        Assert.False(QrPathPlanner.TryBuildRuns(178, new string('0', 178 * 178), out _));
+        Assert.False(QrPathPlanner.TryBuildRuns(side, null, out _));
+        Assert.False(QrPathPlanner.TryBuildRuns(side, string.Empty, out _));
+        Assert.False(QrPathPlanner.TryBuildRuns(side, new string('0', (side * side) - 1), out _));
+
+        cells[10] = '2';
+        Assert.False(QrPathPlanner.TryBuildRuns(side, new string(cells), out IReadOnlyList<QrRun> badChar));
+        Assert.Empty(badChar);
+    }
+
+    [Fact]
+    public void NativeBridge_TryBuildCodeQr_ValidatesCodeAndProducesWebUriMatrix()
+    {
+        if (!NativeBridge.TryBuildCodeQr("7-harbor-rocket", out QrCodeDto? qr))
+        {
+            // Native DLL may be absent only when running without staged Rust cdylib; check via version probe.
+            Assert.Null(NativeBridge.TryGetVersionInfo());
+            return;
+        }
+
+        Assert.NotNull(qr);
+        Assert.Equal("https://totaldrop.app/r#7-harbor-rocket", qr.Uri);
+        Assert.InRange(qr.Side, QrPathPlanner.MinSide, QrPathPlanner.MaxSide);
+        Assert.True(QrPathPlanner.TryBuildRuns(qr.Side, qr.Modules, out IReadOnlyList<QrRun> runs));
+        Assert.NotEmpty(runs);
+
+        // Reject empty, NUL-embedded, and invalid transfer codes.
+        Assert.False(NativeBridge.TryBuildCodeQr("", out QrCodeDto? emptyQr));
+        Assert.Null(emptyQr);
+        Assert.False(NativeBridge.TryBuildCodeQr("7-harbor-rocket\0bad", out QrCodeDto? nulQr));
+        Assert.Null(nulQr);
+        Assert.False(NativeBridge.TryBuildCodeQr("https://evil.example/#7-harbor-rocket", out QrCodeDto? evilQr));
+        Assert.Null(evilQr);
+    }
 }

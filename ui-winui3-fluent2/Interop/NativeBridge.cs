@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TotalDrop.WinUI.Services;
 
 namespace TotalDrop.WinUI.Interop;
 
@@ -40,6 +41,7 @@ namespace TotalDrop.WinUI.Interop;
 [JsonSerializable(typeof(UiBundleReadyMessageDto))]
 [JsonSerializable(typeof(MarkAnimationMessageDto))]
 [JsonSerializable(typeof(WindowsActivityStateDto))]
+[JsonSerializable(typeof(QrCodeDto))]
 public sealed partial class TotalDropJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -74,7 +76,7 @@ public sealed record BridgeErrorEnvelopeDto(
 
 /// <summary>
 /// DTO mirror of <c>totaldrop_windows_bridge::l10n::WindowsUiBundle</c>
-/// (29 Phase 1 fields preserved verbatim + 82 Phase 2 fields = 111 total).
+/// (29 Phase 1 fields preserved verbatim + 83 Phase 2/QR fields = 112 total).
 /// </summary>
 public sealed record BridgeUiBundleDto(
     string LanguageTag,
@@ -130,6 +132,7 @@ public sealed record BridgeUiBundleDto(
     string SendPreparing,
     string SendAddFailed,
     string SendCodeHint,
+    string SendQrHint,
     string SendWaiting,
     string SendWaitingAccept,
     string SendCopied,
@@ -351,6 +354,11 @@ public sealed record MarkAnimationMessageDto(
     MarkAnimationStateDto? Data);
 
 /// <summary>
+/// Validated QR code module matrix returned by <c>totaldrop_win_code_qr_json</c>.
+/// </summary>
+public sealed record QrCodeDto(string Uri, int Side, string Modules);
+
+/// <summary>
 /// Mirrors <c>totaldrop_windows_bridge::ipc_router::WindowsActivityState</c>
 /// (<c>#[serde(tag = "state", rename_all = "snake_case")]</c>).
 /// </summary>
@@ -519,6 +527,9 @@ public static partial class NativeBridge
 
     [LibraryImport(BridgeDll, EntryPoint = "totaldrop_win_validate_input_json", StringMarshalling = StringMarshalling.Utf8)]
     public static partial nint ValidateUserInputJson(string rawInput);
+
+    [LibraryImport(BridgeDll, EntryPoint = "totaldrop_win_code_qr_json", StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint CodeQrJson(string rawCode);
 
     [LibraryImport(BridgeDll, EntryPoint = "totaldrop_win_format_percent_json", StringMarshalling = StringMarshalling.Utf8)]
     public static partial nint FormatRegionalPercentJson(ulong doneBytes, ulong totalBytes, string regionTag);
@@ -792,6 +803,43 @@ public static partial class NativeBridge
             if (validated is { Nameplate: > 0, DisplayEnglish.Length: > 0, Canonical.Length: > 0 })
             {
                 code = validated;
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Validates <paramref name="rawCode"/> through Rust and returns the QR
+    /// matrix encoding its canonical <c>https://totaldrop.app/r#&lt;code&gt;</c> URI.
+    /// </summary>
+    public static bool TryBuildCodeQr(string rawCode, out QrCodeDto? qr)
+    {
+        qr = null;
+        if (string.IsNullOrWhiteSpace(rawCode) || ContainsNul(rawCode))
+        {
+            return false;
+        }
+
+        string? json = TakeJsonString(CodeQrJson(rawCode));
+        if (string.IsNullOrEmpty(json) || TryExtractError(json, out _))
+        {
+            return false;
+        }
+
+        try
+        {
+            QrCodeDto? parsed = JsonSerializer.Deserialize(json, TotalDropJsonContext.Default.QrCodeDto);
+            if (parsed is { Uri: not null, Modules: not null }
+                && parsed.Uri.StartsWith("https://totaldrop.app/r#", StringComparison.Ordinal)
+                && QrPathPlanner.TryBuildRuns(parsed.Side, parsed.Modules, out _))
+            {
+                qr = parsed;
                 return true;
             }
         }
