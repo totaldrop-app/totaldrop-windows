@@ -19,10 +19,10 @@ public readonly record struct WindowBounds(int X, int Y, int Width, int Height);
 /// </summary>
 public static class WindowBoundsPlanner
 {
-    public const int DefaultDipWidth = 720;
-    public const int DefaultDipHeight = 640;
-    public const int MinDipWidth = 480;
-    public const int MinDipHeight = 440;
+    public const int DefaultDipWidth = 520;
+    public const int DefaultDipHeight = 680;
+    public const int MinDipWidth = 420;
+    public const int MinDipHeight = 560;
     public const int MinSavedDimension = 320;
 
     /// <summary>
