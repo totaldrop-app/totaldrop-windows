@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.ComponentModel;
 using System.Security;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -31,6 +32,8 @@ public sealed partial class SendPage : Page
     private readonly HashSet<TransferItemModel> _measuringDirectories = [];
     private CancellationTokenSource? _measureCts;
     private bool _koseAnimating;
+    private bool _syncingModeSelector;
+    private SendViewModel? _subscribedViewModel;
     private ContentDialog? _activeCancelDialog;
 
     public SendViewModel ViewModel { get; private set; } = SendViewModel.CreateDesignPlaceholder();
@@ -52,6 +55,9 @@ public sealed partial class SendPage : Page
         {
             SelectedItemsRepeater.ItemsSource = ViewModel.SelectedItems;
         }
+
+        SubscribeViewModelEvents(ViewModel);
+        SyncModeSelectorBar();
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -60,7 +66,9 @@ public sealed partial class SendPage : Page
         if (e.Parameter is SendViewModel vm)
         {
             ViewModel = vm;
+            SubscribeViewModelEvents(vm);
             Bindings.Update();
+            SyncModeSelectorBar();
             RefreshKoseAnimation();
             if (ViewModel.ActiveSessionId != 0)
             {
@@ -105,6 +113,7 @@ public sealed partial class SendPage : Page
 
     public void StopTrackingBindings()
     {
+        UnsubscribeViewModelEvents();
         CancelDirectoryMeasurement();
         StopKoseAnimation();
         DismissActiveDialog();
@@ -114,10 +123,62 @@ public sealed partial class SendPage : Page
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
         // Active-session FFI polling is owned by MainWindow so tab switches never stall transfers.
+        UnsubscribeViewModelEvents();
         SelectedItemsRepeater.ItemsSource = null;
         CancelDirectoryMeasurement();
         StopKoseAnimation();
         DismissActiveDialog();
+    }
+
+    private void SubscribeViewModelEvents(SendViewModel vm)
+    {
+        if (ReferenceEquals(_subscribedViewModel, vm))
+        {
+            return;
+        }
+
+        UnsubscribeViewModelEvents();
+        vm.PropertyChanged += OnViewModelPropertyChanged;
+        _subscribedViewModel = vm;
+    }
+
+    private void UnsubscribeViewModelEvents()
+    {
+        if (_subscribedViewModel is not null)
+        {
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedViewModel = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(SendViewModel.Mode)
+                or nameof(SendViewModel.IsFilesMode)
+                or nameof(SendViewModel.IsTextMode))
+        {
+            SyncModeSelectorBar();
+        }
+    }
+
+    private void SyncModeSelectorBar()
+    {
+        SelectorBarItem target = ViewModel.IsTextMode ? TextModeItem : FilesModeItem;
+        if (ReferenceEquals(SendModeSelectorBar.SelectedItem, target))
+        {
+            return;
+        }
+
+        _syncingModeSelector = true;
+        try
+        {
+            SendModeSelectorBar.SelectedItem = target;
+        }
+        finally
+        {
+            _syncingModeSelector = false;
+        }
     }
 
     private void CancelDirectoryMeasurement()
@@ -148,14 +209,21 @@ public sealed partial class SendPage : Page
         }
     }
 
-    private void OnSwitchToFilesModeClick(object sender, RoutedEventArgs e)
+    private void OnSendModeSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        ViewModel.Mode = SendInputMode.Files;
-    }
+        if (_syncingModeSelector || !IsLoaded)
+        {
+            return;
+        }
 
-    private void OnSwitchToTextModeClick(object sender, RoutedEventArgs e)
-    {
-        ViewModel.Mode = SendInputMode.Text;
+        if (ReferenceEquals(sender.SelectedItem, TextModeItem))
+        {
+            ViewModel.Mode = SendInputMode.Text;
+        }
+        else if (ReferenceEquals(sender.SelectedItem, FilesModeItem))
+        {
+            ViewModel.Mode = SendInputMode.Files;
+        }
     }
 
     private static bool s_isPickerOpen;

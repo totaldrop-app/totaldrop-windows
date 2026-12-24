@@ -77,12 +77,111 @@
         </Storyboard>
     </Page.Resources>
 
-    <ScrollViewer
-        VerticalScrollBarVisibility="Auto"
-        HorizontalScrollBarVisibility="Disabled"
-        HorizontalContentAlignment="Stretch">
-        <Grid HorizontalAlignment="Stretch">
-            <StackPanel Spacing="16" MaxWidth="520" HorizontalAlignment="Stretch">
+    <Grid>
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="LayoutWidthStates">
+                <VisualState x:Name="WideLayoutState">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="480" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="OfferDestinationGrid.ColumnSpacing" Value="8" />
+                        <Setter Target="OfferDestinationGrid.RowSpacing" Value="0" />
+                        <Setter Target="SafeDestinationFolderText.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="ChooseDestinationButton.(Grid.Row)" Value="0" />
+                        <Setter Target="ChooseDestinationButton.(Grid.Column)" Value="1" />
+                        <Setter Target="ChooseDestinationButton.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="ChooseDestinationButton.HorizontalAlignment" Value="Right" />
+                        <Setter Target="OfferActionsGrid.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="OfferActionsGrid.ColumnSpacing" Value="8" />
+                        <Setter Target="OfferActionsGrid.RowSpacing" Value="0" />
+                        <Setter Target="AcceptOfferButton.(Grid.Row)" Value="0" />
+                        <Setter Target="AcceptOfferButton.(Grid.Column)" Value="0" />
+                        <Setter Target="AcceptOfferButton.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="AcceptOfferButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DeclineOfferButton.(Grid.Row)" Value="0" />
+                        <Setter Target="DeclineOfferButton.(Grid.Column)" Value="1" />
+                        <Setter Target="DeclineOfferButton.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="DeclineOfferButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneFilesButtonsGrid.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneFilesButtonsGrid.ColumnSpacing" Value="8" />
+                        <Setter Target="DoneFilesButtonsGrid.RowSpacing" Value="0" />
+                        <Setter Target="OpenSavedFolderButton.(Grid.Row)" Value="0" />
+                        <Setter Target="OpenSavedFolderButton.(Grid.Column)" Value="0" />
+                        <Setter Target="OpenSavedFolderButton.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="OpenSavedFolderButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="ReceiveDoneFilesButton.(Grid.Row)" Value="0" />
+                        <Setter Target="ReceiveDoneFilesButton.(Grid.Column)" Value="1" />
+                        <Setter Target="ReceiveDoneFilesButton.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="ReceiveDoneFilesButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneTextButtonsGrid.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneTextButtonsGrid.ColumnSpacing" Value="8" />
+                        <Setter Target="DoneTextButtonsGrid.RowSpacing" Value="0" />
+                        <Setter Target="CopyReceivedTextButton.(Grid.Row)" Value="0" />
+                        <Setter Target="CopyReceivedTextButton.(Grid.Column)" Value="0" />
+                        <Setter Target="CopyReceivedTextButton.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="CopyReceivedTextButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneReceivedTextButton.(Grid.Row)" Value="0" />
+                        <Setter Target="DoneReceivedTextButton.(Grid.Column)" Value="1" />
+                        <Setter Target="DoneReceivedTextButton.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="DoneReceivedTextButton.HorizontalAlignment" Value="Stretch" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="NarrowLayoutState">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="OfferDestinationGrid.ColumnSpacing" Value="0" />
+                        <Setter Target="OfferDestinationGrid.RowSpacing" Value="8" />
+                        <Setter Target="SafeDestinationFolderText.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="ChooseDestinationButton.(Grid.Row)" Value="1" />
+                        <Setter Target="ChooseDestinationButton.(Grid.Column)" Value="0" />
+                        <Setter Target="ChooseDestinationButton.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="ChooseDestinationButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="OfferActionsGrid.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="OfferActionsGrid.ColumnSpacing" Value="0" />
+                        <Setter Target="OfferActionsGrid.RowSpacing" Value="8" />
+                        <Setter Target="AcceptOfferButton.(Grid.Row)" Value="0" />
+                        <Setter Target="AcceptOfferButton.(Grid.Column)" Value="0" />
+                        <Setter Target="AcceptOfferButton.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="AcceptOfferButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DeclineOfferButton.(Grid.Row)" Value="1" />
+                        <Setter Target="DeclineOfferButton.(Grid.Column)" Value="0" />
+                        <Setter Target="DeclineOfferButton.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="DeclineOfferButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneFilesButtonsGrid.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneFilesButtonsGrid.ColumnSpacing" Value="0" />
+                        <Setter Target="DoneFilesButtonsGrid.RowSpacing" Value="8" />
+                        <Setter Target="OpenSavedFolderButton.(Grid.Row)" Value="0" />
+                        <Setter Target="OpenSavedFolderButton.(Grid.Column)" Value="0" />
+                        <Setter Target="OpenSavedFolderButton.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="OpenSavedFolderButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="ReceiveDoneFilesButton.(Grid.Row)" Value="1" />
+                        <Setter Target="ReceiveDoneFilesButton.(Grid.Column)" Value="0" />
+                        <Setter Target="ReceiveDoneFilesButton.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="ReceiveDoneFilesButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneTextButtonsGrid.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneTextButtonsGrid.ColumnSpacing" Value="0" />
+                        <Setter Target="DoneTextButtonsGrid.RowSpacing" Value="8" />
+                        <Setter Target="CopyReceivedTextButton.(Grid.Row)" Value="0" />
+                        <Setter Target="CopyReceivedTextButton.(Grid.Column)" Value="0" />
+                        <Setter Target="CopyReceivedTextButton.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="CopyReceivedTextButton.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="DoneReceivedTextButton.(Grid.Row)" Value="1" />
+                        <Setter Target="DoneReceivedTextButton.(Grid.Column)" Value="0" />
+                        <Setter Target="DoneReceivedTextButton.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="DoneReceivedTextButton.HorizontalAlignment" Value="Stretch" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <ScrollViewer
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled"
+            HorizontalContentAlignment="Stretch">
+            <Grid HorizontalAlignment="Stretch">
+                <StackPanel Spacing="16" MaxWidth="520" HorizontalAlignment="Stretch">
 
             <TextBlock
                 Text="{x:Bind ViewModel.Strings.ReceiveTitle, Mode=OneWay}"
@@ -142,6 +241,7 @@
                     <TextBlock
                         Text="{x:Bind ViewModel.Strings.ReceiveCodeHelp, Mode=OneWay}"
                         Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap"
                         IsTextScaleFactorEnabled="True" />
 
@@ -168,6 +268,7 @@
                     <TextBlock
                         Text="{x:Bind ViewModel.Strings.SameNetworkNote, Mode=OneWay}"
                         Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap"
                         IsTextScaleFactorEnabled="True" />
                 </StackPanel>
@@ -269,6 +370,7 @@
                         <TextBlock
                             Text="{x:Bind ViewModel.Strings.VerificationHint, Mode=OneWay}"
                             Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextWrapping="Wrap"
                             IsTextScaleFactorEnabled="True" />
                     </StackPanel>
@@ -314,6 +416,7 @@
                             Text="{x:Bind ViewModel.OfferMoreText, Mode=OneWay}"
                             Visibility="{x:Bind ViewModel.OfferMoreVisibility, Mode=OneWay}"
                             Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextWrapping="Wrap"
                             IsTextScaleFactorEnabled="True" />
 
@@ -321,46 +424,81 @@
                             Text="{x:Bind ViewModel.Strings.ReceiveOfferTextNote, Mode=OneWay}"
                             Visibility="{x:Bind ViewModel.OfferTextNoteVisibility, Mode=OneWay}"
                             Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextWrapping="Wrap"
                             IsTextScaleFactorEnabled="True" />
 
-                        <Grid ColumnSpacing="8" Visibility="{x:Bind ViewModel.OfferDestinationVisibility, Mode=OneWay}">
+                        <Grid
+                            x:Name="OfferDestinationGrid"
+                            ColumnSpacing="8"
+                            RowSpacing="0"
+                            Visibility="{x:Bind ViewModel.OfferDestinationVisibility, Mode=OneWay}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" MaxWidth="220" />
                             </Grid.ColumnDefinitions>
                             <TextBlock
+                                x:Name="SafeDestinationFolderText"
+                                Grid.Row="0"
                                 Grid.Column="0"
                                 Text="{x:Bind ViewModel.SafeDestinationFolder, Mode=OneWay}"
                                 FlowDirection="LeftToRight"
                                 Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 VerticalAlignment="Center"
                                 TextWrapping="Wrap"
                                 IsTextScaleFactorEnabled="True" />
                             <Button
                                 x:Name="ChooseDestinationButton"
+                                Grid.Row="0"
                                 Grid.Column="1"
+                                HorizontalAlignment="Right"
                                 Click="OnChooseDestinationClick"
                                 AutomationProperties.Name="{x:Bind ViewModel.Strings.OpenFolder, Mode=OneWay}"
                                 AutomationProperties.HelpText="{x:Bind ViewModel.SafeDestinationFolder, Mode=OneWay}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" />
+                                <Grid ColumnSpacing="6" HorizontalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon
+                                        Grid.Column="0"
+                                        VerticalAlignment="Center"
+                                        FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                        Glyph="&#xE8B7;" />
                                     <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
                                         Text="{x:Bind ViewModel.Strings.OpenFolder, Mode=OneWay}"
                                         TextWrapping="Wrap"
+                                        TextAlignment="Center"
                                         IsTextScaleFactorEnabled="True" />
-                                </StackPanel>
+                                </Grid>
                             </Button>
                         </Grid>
 
-                        <Grid ColumnSpacing="8">
+                        <Grid
+                            x:Name="OfferActionsGrid"
+                            ColumnSpacing="8"
+                            RowSpacing="0"
+                            HorizontalAlignment="Stretch">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Button
                                 x:Name="AcceptOfferButton"
+                                Grid.Row="0"
                                 Grid.Column="0"
+                                HorizontalAlignment="Stretch"
                                 Style="{StaticResource AccentButtonStyle}"
                                 IsEnabled="{x:Bind ViewModel.CanRespondToOffer, Mode=OneWay}"
                                 Click="OnAcceptClick"
@@ -368,17 +506,21 @@
                                 <TextBlock
                                     Text="{x:Bind ViewModel.Strings.ReceiveAccept, Mode=OneWay}"
                                     TextWrapping="Wrap"
+                                    TextAlignment="Center"
                                     IsTextScaleFactorEnabled="True" />
                             </Button>
                             <Button
                                 x:Name="DeclineOfferButton"
+                                Grid.Row="0"
                                 Grid.Column="1"
+                                HorizontalAlignment="Stretch"
                                 IsEnabled="{x:Bind ViewModel.CanRespondToOffer, Mode=OneWay}"
                                 Click="OnDeclineClick"
                                 AutomationProperties.Name="{x:Bind ViewModel.Strings.ReceiveDecline, Mode=OneWay}">
                                 <TextBlock
                                     Text="{x:Bind ViewModel.Strings.ReceiveDecline, Mode=OneWay}"
                                     TextWrapping="Wrap"
+                                    TextAlignment="Center"
                                     IsTextScaleFactorEnabled="True" />
                             </Button>
                         </Grid>
@@ -420,6 +562,7 @@
                 <TextBlock
                     Text="{x:Bind ViewModel.FormattedProgressBytes, Mode=OneWay}"
                     Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextWrapping="Wrap"
                     IsTextScaleFactorEnabled="True" />
 
@@ -443,10 +586,11 @@
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1">
-                <StackPanel Spacing="12" HorizontalAlignment="Center">
+                <StackPanel Spacing="12" HorizontalAlignment="Stretch">
                     <Viewbox
                         Width="48"
                         Height="48"
+                        HorizontalAlignment="Center"
                         FlowDirection="LeftToRight"
                         AutomationProperties.AccessibilityView="Raw">
                         <Canvas Width="112" Height="112">
@@ -476,36 +620,51 @@
                     <TextBlock
                         Text="{x:Bind ViewModel.ResultBody, Mode=OneWay}"
                         Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         HorizontalAlignment="Center"
                         TextAlignment="Center"
                         TextWrapping="Wrap"
                         IsTextScaleFactorEnabled="True" />
 
-                    <Grid ColumnSpacing="8" HorizontalAlignment="Center">
+                    <Grid
+                        x:Name="DoneFilesButtonsGrid"
+                        ColumnSpacing="8"
+                        RowSpacing="0"
+                        HorizontalAlignment="Stretch">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Button
                             x:Name="OpenSavedFolderButton"
+                            Grid.Row="0"
                             Grid.Column="0"
+                            HorizontalAlignment="Stretch"
                             Visibility="{x:Bind ViewModel.OpenFolderVisibility, Mode=OneWay}"
                             Click="OnOpenFolderClick"
                             AutomationProperties.Name="{x:Bind ViewModel.Strings.OpenFolder, Mode=OneWay}">
                             <TextBlock
                                 Text="{x:Bind ViewModel.Strings.OpenFolder, Mode=OneWay}"
                                 TextWrapping="Wrap"
+                                TextAlignment="Center"
                                 IsTextScaleFactorEnabled="True" />
                         </Button>
                         <Button
                             x:Name="ReceiveDoneFilesButton"
+                            Grid.Row="0"
                             Grid.Column="1"
+                            HorizontalAlignment="Stretch"
                             Style="{StaticResource AccentButtonStyle}"
                             Click="OnDoneResetClick"
                             AutomationProperties.Name="{x:Bind ViewModel.Strings.Done, Mode=OneWay}">
                             <TextBlock
                                 Text="{x:Bind ViewModel.Strings.Done, Mode=OneWay}"
                                 TextWrapping="Wrap"
+                                TextAlignment="Center"
                                 IsTextScaleFactorEnabled="True" />
                         </Button>
                     </Grid>
@@ -543,6 +702,7 @@
                         Text="{x:Bind ViewModel.Strings.ReceiveTextShortened, Mode=OneWay}"
                         Visibility="{x:Bind ViewModel.ReceivedTextShortenedVisibility, Mode=OneWay}"
                         Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap"
                         IsTextScaleFactorEnabled="True" />
 
@@ -550,46 +710,61 @@
                         Text="{x:Bind ViewModel.Strings.ReceiveTextHidden, Mode=OneWay}"
                         Visibility="{x:Bind ViewModel.ReceivedTextHiddenVisibility, Mode=OneWay}"
                         Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap"
                         IsTextScaleFactorEnabled="True" />
 
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button
-                            x:Name="CopyReceivedTextButton"
-                            Grid.Column="0"
-                            Style="{StaticResource AccentButtonStyle}"
-                            Click="OnCopyReceivedTextClick"
-                            AutomationProperties.Name="{x:Bind ViewModel.Strings.CopyText, Mode=OneWay}">
-                            <TextBlock
-                                Text="{x:Bind ViewModel.Strings.CopyText, Mode=OneWay}"
-                                TextWrapping="Wrap"
-                                IsTextScaleFactorEnabled="True" />
-                        </Button>
-                        <Button
-                            x:Name="DoneReceivedTextButton"
-                            Grid.Column="1"
-                            Click="OnDoneResetClick"
-                            AutomationProperties.Name="{x:Bind ViewModel.Strings.Done, Mode=OneWay}">
-                            <TextBlock
-                                Text="{x:Bind ViewModel.Strings.Done, Mode=OneWay}"
-                                TextWrapping="Wrap"
-                                IsTextScaleFactorEnabled="True" />
-                        </Button>
+                    <StackPanel Spacing="8">
+                        <Grid
+                            x:Name="DoneTextButtonsGrid"
+                            ColumnSpacing="8"
+                            RowSpacing="0"
+                            HorizontalAlignment="Stretch">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button
+                                x:Name="CopyReceivedTextButton"
+                                Grid.Row="0"
+                                Grid.Column="0"
+                                HorizontalAlignment="Stretch"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Click="OnCopyReceivedTextClick"
+                                AutomationProperties.Name="{x:Bind ViewModel.Strings.CopyText, Mode=OneWay}">
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.Strings.CopyText, Mode=OneWay}"
+                                    TextWrapping="Wrap"
+                                    TextAlignment="Center"
+                                    IsTextScaleFactorEnabled="True" />
+                            </Button>
+                            <Button
+                                x:Name="DoneReceivedTextButton"
+                                Grid.Row="0"
+                                Grid.Column="1"
+                                HorizontalAlignment="Stretch"
+                                Click="OnDoneResetClick"
+                                AutomationProperties.Name="{x:Bind ViewModel.Strings.Done, Mode=OneWay}">
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.Strings.Done, Mode=OneWay}"
+                                    TextWrapping="Wrap"
+                                    TextAlignment="Center"
+                                    IsTextScaleFactorEnabled="True" />
+                            </Button>
+                        </Grid>
                         <TextBlock
-                            Grid.Column="2"
-                            VerticalAlignment="Center"
                             Text="{x:Bind ViewModel.Strings.TextCopied, Mode=OneWay}"
                             Visibility="{x:Bind ViewModel.TextCopiedFeedbackVisibility, Mode=OneWay}"
                             Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextWrapping="Wrap"
                             IsTextScaleFactorEnabled="True"
                             AutomationProperties.LiveSetting="Polite" />
-                    </Grid>
+                    </StackPanel>
                 </StackPanel>
             </Border>
 
@@ -657,6 +832,7 @@
                         <TextBlock
                             Text="{x:Bind ViewModel.Strings.TechnicalDetail, Mode=OneWay}"
                             Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextWrapping="Wrap"
                             IsTextScaleFactorEnabled="True" />
                         <TextBlock
@@ -666,6 +842,7 @@
                             FontFamily="Cascadia Mono, Consolas"
                             IsTextSelectionEnabled="True"
                             Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextWrapping="Wrap"
                             IsTextScaleFactorEnabled="True" />
                     </StackPanel>
@@ -683,7 +860,8 @@
                 </StackPanel>
             </Border>
 
-            </StackPanel>
-        </Grid>
-    </ScrollViewer>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
 </Page>

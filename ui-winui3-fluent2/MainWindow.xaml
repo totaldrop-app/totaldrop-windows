@@ -98,15 +98,22 @@
             x:Name="AppTitleBar"
             Grid.Row="0"
             Background="Transparent">
-            <StackPanel
-                Orientation="Horizontal"
-                Spacing="12"
+            <Grid
+                ColumnSpacing="10"
                 VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
                 <!-- TotalDrop Beam Drop Mark: explicitly LeftToRight so RTL layouts never mirror the mark (totaldrop-core/docs/design.md, ADR 0030) -->
                 <Viewbox
-                    Width="20"
-                    Height="20"
+                    x:Name="BrandMarkTitleViewbox"
+                    Grid.Column="0"
+                    Width="18"
+                    Height="18"
                     FlowDirection="LeftToRight"
+                    VerticalAlignment="Center"
                     AutomationProperties.AccessibilityView="Raw">
                     <Canvas Width="112" Height="112">
                         <Path
@@ -151,12 +158,15 @@
 
                 <TextBlock
                     x:Name="WindowTitleText"
+                    Grid.Column="1"
                     Text="TotalDrop"
                     Style="{StaticResource CaptionTextBlockStyle}"
                     VerticalAlignment="Center"
                     TextWrapping="Wrap"
+                    MaxLines="1"
+                    TextTrimming="CharacterEllipsis"
                     IsTextScaleFactorEnabled="True" />
-            </StackPanel>
+            </Grid>
         </Grid>
 
         <!-- Top-level Fluent 2 Navigation between Send and Receive -->
@@ -211,7 +221,7 @@
                 <Frame
                     x:Name="ContentFrame"
                     Grid.Row="1"
-                    Padding="20,16,20,24" />
+                    Padding="20,12,20,24" />
             </Grid>
         </NavigationView>
     </Grid>
