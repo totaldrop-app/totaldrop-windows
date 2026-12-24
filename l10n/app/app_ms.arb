@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Halakan kamera ke kod QR pada skrin penghantar.",
   "receiveCameraDenied": "Akses kamera tidak dibenarkan. Anda masih boleh menaip atau menampal kod.",
   "receiveCameraUnavailable": "Tiada kamera tersedia pada peranti ini. Taip atau tampal kod sebaliknya.",
-  "receiveWith": "Terima dengan TotalDrop"
+  "receiveWith": "Terima dengan TotalDrop",
+  "settingsSendTo": "Menu 'Hantar ke' File Explorer",
+  "settingsSendToBody": "Menambah TotalDrop pada menu klik kanan 'Hantar ke' dalam File Explorer supaya anda boleh menghantar fail terus dari mana-mana folder."
 }

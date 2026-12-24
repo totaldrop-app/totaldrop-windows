@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>儲存</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>檔案總管「傳送到」功能表</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>將 TotalDrop 加入檔案總管右鍵「傳送到」功能表，以便直接從任何資料夾傳送檔案。</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>中介伺服器</value>
   </data>

@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>সেভ করুন</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>ফাইল এক্সপ্লোরারের 'পাঠান' মেনু</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>যেকোনো ফোল্ডার থেকে সরাসরি ফাইল পাঠাতে ফাইল এক্সপ্লোরারের ডান-ক্লিক 'পাঠান' মেনুতে TotalDrop যোগ করে।</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>সংযোগকারী সার্ভার</value>
   </data>

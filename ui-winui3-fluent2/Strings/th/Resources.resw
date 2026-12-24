@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>บันทึก</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>เมนู 'ส่งไปยัง' ของ File Explorer</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>เพิ่ม TotalDrop ในเมนูคลิกขวา 'ส่งไปยัง' ของ File Explorer เพื่อส่งไฟล์ได้โดยตรงจากทุกโฟลเดอร์</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>เซิร์ฟเวอร์นัดพบ</value>
   </data>

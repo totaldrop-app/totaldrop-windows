@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>저장</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>파일 탐색기 '보내기' 메뉴</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>파일 탐색기의 마우스 오른쪽 버튼 '보내기' 메뉴에 TotalDrop을 추가하여 어떤 폴더에서든 바로 파일을 보낼 수 있습니다.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>중개 서버</value>
   </data>

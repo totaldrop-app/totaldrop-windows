@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Apunta la cámara al código QR en la pantalla del emisor.",
   "receiveCameraDenied": "No se permitió el acceso a la cámara. Aún puedes escribir o pegar el código.",
   "receiveCameraUnavailable": "No hay cámara disponible en este dispositivo. Escribe o pega el código.",
-  "receiveWith": "Recibir con TotalDrop"
+  "receiveWith": "Recibir con TotalDrop",
+  "settingsSendTo": "Menú «Enviar a» del Explorador de archivos",
+  "settingsSendToBody": "Añade TotalDrop al menú contextual «Enviar a» del Explorador de archivos para enviar archivos directamente desde cualquier carpeta."
 }

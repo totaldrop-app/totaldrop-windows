@@ -479,10 +479,13 @@ class TestGate1LiveImplementationAudit(unittest.TestCase):
                     f"{vp.name} missing Fluent 2 {FLUENT2_CARD_BACKGROUND_BRUSH}",
                 )
 
-        # SettingsPage SendTo card must not reuse AppTagline or duplicate ExplorerSendWith on ToggleSwitch.Header
+        # SettingsPage SendTo card must use dedicated SettingsSendTo/SettingsSendToBody strings and never duplicate Header on ToggleSwitch
         settings_xaml = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "Views" / "SettingsPage.xaml").read_text(encoding="utf-8")
         self.assertNotIn("AppTagline", settings_xaml, "SettingsPage.xaml must not reuse AppTagline in SendTo card")
-        self.assertIn("ViewModel.Strings.DesktopComment", settings_xaml, "SettingsPage.xaml SendTo card must bind DesktopComment")
+        self.assertNotIn("ExplorerSendWith", settings_xaml, "SettingsPage.xaml SendTo card must use SettingsSendTo instead of ExplorerSendWith")
+        self.assertNotIn("DesktopComment", settings_xaml, "SettingsPage.xaml SendTo card must use SettingsSendToBody instead of DesktopComment")
+        self.assertIn("ViewModel.Strings.SettingsSendTo", settings_xaml, "SettingsPage.xaml SendTo card must bind SettingsSendTo")
+        self.assertIn("ViewModel.Strings.SettingsSendToBody", settings_xaml, "SettingsPage.xaml SendTo card must bind SettingsSendToBody")
         toggle_match = re.search(r'<ToggleSwitch[^>]*x:Name="SendToIntegrationToggle"[^>]*/>', settings_xaml, re.DOTALL)
         self.assertIsNotNone(toggle_match, "SendToIntegrationToggle missing in SettingsPage.xaml")
         self.assertNotIn("Header=", toggle_match.group(0), "SendToIntegrationToggle must not duplicate card heading as Header")

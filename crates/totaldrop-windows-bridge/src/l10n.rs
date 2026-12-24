@@ -291,6 +291,10 @@ pub struct WindowsUiBundle {
     pub settings_privacy: String,
     /// Settings privacy body (`settingsPrivacyBody`).
     pub settings_privacy_body: String,
+    /// Settings File Explorer Send to menu heading (`settingsSendTo`).
+    pub settings_send_to: String,
+    /// Settings File Explorer Send to menu explanation (`settingsSendToBody`).
+    pub settings_send_to_body: String,
     /// Privacy mode toggle label (`privacyMode`).
     pub privacy_mode: String,
     /// Privacy mode explanation (`privacyModeHint`).
@@ -763,6 +767,8 @@ impl WindowsLocalizer {
             settings_about_body: t("settingsAboutBody"),
             settings_privacy: t("settingsPrivacy"),
             settings_privacy_body: t("settingsPrivacyBody"),
+            settings_send_to: t("settingsSendTo"),
+            settings_send_to_body: t("settingsSendToBody"),
             privacy_mode: t("privacyMode"),
             privacy_mode_hint: t("privacyModeHint"),
             privacy_mode_confirm_title: t("privacyModeConfirmTitle"),

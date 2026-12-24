@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Salvează</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>Meniul «Trimiteți la» din Explorer</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Adaugă TotalDrop în meniul contextual «Trimiteți la» din Explorer, pentru a trimite fișiere direct din orice folder.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Server de întâlnire</value>
   </data>

@@ -190,5 +190,7 @@
   "receiveScanQrHint": "Skieruj aparat na kod QR na ekranie nadawcy.",
   "receiveCameraDenied": "Nie przyznano dostępu do aparatu. Nadal możesz wpisać lub wkleić kod.",
   "receiveCameraUnavailable": "Na tym urządzeniu nie ma dostępnego aparatu. Zamiast tego wpisz lub wklej kod.",
-  "receiveWith": "Odbierz przez TotalDrop"
+  "receiveWith": "Odbierz przez TotalDrop",
+  "settingsSendTo": "Menu „Wyślij do” w Eksploratorze plików",
+  "settingsSendToBody": "Dodaje TotalDrop do menu kontekstowego „Wyślij do” w Eksploratorze plików, aby wysyłać pliki bezpośrednio z dowolnego folderu."
 }

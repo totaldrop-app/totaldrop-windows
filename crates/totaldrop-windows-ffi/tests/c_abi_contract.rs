@@ -286,8 +286,20 @@ fn ui_bundle_json_preserves_m1_29_fields_and_adds_m2_full_l10n_coverage() -> Tes
         .ok_or("WindowsUiBundle must serialize as a JSON object")?;
     assert_eq!(
         obj.len(),
-        109,
-        "WindowsUiBundle must serialize all 29 M1 + 80 M2 DTO fields"
+        111,
+        "WindowsUiBundle must serialize all 29 M1 + 82 M2 DTO fields"
+    );
+    assert!(
+        obj.get("settings_send_to")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty()),
+        "WindowsUiBundle must serialize non-empty settings_send_to"
+    );
+    assert!(
+        obj.get("settings_send_to_body")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty()),
+        "WindowsUiBundle must serialize non-empty settings_send_to_body"
     );
     for field in M1_FIELDS {
         assert!(

@@ -518,6 +518,14 @@
   <data name="settingsSave" xml:space="preserve">
     <value>Save</value>
   </data>
+  <data name="settingsSendTo" xml:space="preserve">
+    <value>File Explorer 'Send to' menu</value>
+    <comment>Windows Settings: heading of the card that adds or removes the TotalDrop shortcut in the File Explorer right-click Send to menu</comment>
+  </data>
+  <data name="settingsSendToBody" xml:space="preserve">
+    <value>Adds TotalDrop to the File Explorer right-click Send to menu so you can send files straight from any folder.</value>
+    <comment>Windows Settings: explanation under the File Explorer Send to menu toggle</comment>
+  </data>
   <data name="settingsServer" xml:space="preserve">
     <value>Rendezvous server</value>
   </data>
