@@ -88,6 +88,24 @@ public static class WindowBoundsPlanner
     }
 
     /// <summary>
+    /// Ensures a live window dimension pair never falls below the active
+    /// DPI-scaled minimum bounds (for example after moving onto a higher-DPI
+    /// display or applying presenter limits).
+    /// </summary>
+    public static (int Width, int Height) ClampToMinimumSize(
+        int currentWidth,
+        int currentHeight,
+        int minWidth,
+        int minHeight)
+    {
+        int clampedMinW = Math.Clamp(minWidth, 1, MaxPhysicalWidth);
+        int clampedMinH = Math.Clamp(minHeight, 1, MaxPhysicalHeight);
+        int width = Math.Clamp(Math.Max(currentWidth, clampedMinW), clampedMinW, MaxPhysicalWidth);
+        int height = Math.Clamp(Math.Max(currentHeight, clampedMinH), clampedMinH, MaxPhysicalHeight);
+        return (width, height);
+    }
+
+    /// <summary>
     /// Clamps <paramref name="saved"/> bounds (or default centered placement when
     /// <see langword="null"/> or invalid) inside <paramref name="workArea"/> (plus
     /// <see cref="SnapTolerancePixels"/> of Snap Assist slack) so TotalDrop is

@@ -503,6 +503,66 @@ class TestGate1LiveImplementationAudit(unittest.TestCase):
         self.assertIn("Store.TryApplySendToIntegration(", vm_cs)
         self.assertNotIn("nameof(UiStringsViewModel.ExplorerSendWith)", vm_cs, "SettingsViewModel must not duplicate MainWindow's locale SendTo sync")
 
+    def test_gate1_fluent2_aot_windowing_and_responsive_controls(self) -> None:
+        """Validates Native AOT OverlappedPresenter ownership, title bar truncation, short tabs, and Fluent 2 controls."""
+        mw_cs = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "MainWindow.xaml.cs").read_text(encoding="utf-8")
+        mw_xaml = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "MainWindow.xaml").read_text(encoding="utf-8")
+        send_xaml = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "Views" / "SendPage.xaml").read_text(encoding="utf-8")
+        recv_xaml = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "Views" / "ReceivePage.xaml").read_text(encoding="utf-8")
+        settings_xaml = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "Views" / "SettingsPage.xaml").read_text(encoding="utf-8")
+
+        # 1. Zero runtime WinRT downcast on AppWindow.Presenter under .NET 10 Native AOT (CsWinRT trims concrete type)
+        mw_code_no_comments = re.sub(r"/\*.*?\*/", "", mw_cs, flags=re.DOTALL)
+        mw_code_no_comments = re.sub(r"//.*", "", mw_code_no_comments)
+        self.assertIsNone(
+            re.search(
+                r"(?:Presenter\s+(?:is(?:\s+not)?|as)\s+OverlappedPresenter|\(\s*OverlappedPresenter\s*\)\s*[^\n;]*Presenter)",
+                mw_code_no_comments,
+            ),
+            "MainWindow.xaml.cs must not runtime-cast AppWindow.Presenter to OverlappedPresenter under Native AOT",
+        )
+        self.assertIn("OverlappedPresenter.Create()", mw_cs, "MainWindow.xaml.cs must explicitly construct OverlappedPresenter")
+        self.assertIn("appWindow.SetPresenter(", mw_cs, "MainWindow.xaml.cs must attach created OverlappedPresenter via SetPresenter")
+        self.assertIn("WindowBoundsPlanner.ClampToMinimumSize(", mw_cs, "ApplyMinimumWindowSize must defensively clamp undersized windows")
+
+        # 2. Top navigation tabs prefer concise HomeSendTitle / HomeReceiveTitle strings
+        self.assertIn("Strings.HomeSendTitle", mw_cs, "MainWindow.xaml.cs SendTabTitle must prefer Strings.HomeSendTitle")
+        self.assertIn("Strings.HomeReceiveTitle", mw_cs, "MainWindow.xaml.cs ReceiveTabTitle must prefer Strings.HomeReceiveTitle")
+
+        # 3. Title bar uses 2-column Grid with BrandMarkTitleViewbox and single-line CharacterEllipsis WindowTitleText
+        self.assertIn('x:Name="BrandMarkTitleViewbox"', mw_xaml, "MainWindow.xaml missing named BrandMarkTitleViewbox")
+        title_match = re.search(r'<TextBlock[^>]*x:Name="WindowTitleText"[^>]*/>', mw_xaml, re.DOTALL)
+        self.assertIsNotNone(title_match, "WindowTitleText missing in MainWindow.xaml")
+        self.assertIn('MaxLines="1"', title_match.group(0), "WindowTitleText must clamp to MaxLines=1")
+        self.assertIn('TextTrimming="CharacterEllipsis"', title_match.group(0), "WindowTitleText must trim with CharacterEllipsis")
+
+        # 4. SendPage uses native WinUI 3 SelectorBar without hardcoded IsSelected=True and wrapping Grid button content
+        self.assertIn('<SelectorBar', send_xaml, "SendPage.xaml must use native WinUI 3 SelectorBar for Files/Text mode switch")
+        self.assertIn('x:Name="SendModeSelectorBar"', send_xaml, "SendPage.xaml missing SendModeSelectorBar")
+        files_item_match = re.search(r'<SelectorBarItem[^>]*x:Name="FilesModeItem"[^>]*>', send_xaml, re.DOTALL)
+        self.assertIsNotNone(files_item_match, "FilesModeItem missing in SendPage.xaml")
+        self.assertNotIn(
+            'IsSelected="True"',
+            files_item_match.group(0),
+            "FilesModeItem must not hardcode IsSelected=True (races with cold-launch Text mode activation)",
+        )
+        for xaml_name, xaml_text, btn_name in (
+            ("SendPage.xaml", send_xaml, "AddFolderButton"),
+            ("ReceivePage.xaml", recv_xaml, "ChooseDestinationButton"),
+        ):
+            btn_match = re.search(rf'<Button[^>]*x:Name="{btn_name}"[^>]*>.*?</Button>', xaml_text, re.DOTALL)
+            self.assertIsNotNone(btn_match, f"{btn_name} missing in {xaml_name}")
+            self.assertNotIn(
+                'Orientation="Horizontal"',
+                btn_match.group(0),
+                f"{xaml_name} {btn_name} must use wrapping Grid instead of horizontal StackPanel",
+            )
+
+        # 5. ReceivePage and SettingsPage declare responsive LayoutWidthStates
+        self.assertIn('x:Name="LayoutWidthStates"', recv_xaml, "ReceivePage.xaml missing responsive LayoutWidthStates")
+        self.assertIn('x:Name="LayoutWidthStates"', settings_xaml, "SettingsPage.xaml missing responsive LayoutWidthStates")
+
+
 
 # ---------------------------------------------------------------------------
 # Runner

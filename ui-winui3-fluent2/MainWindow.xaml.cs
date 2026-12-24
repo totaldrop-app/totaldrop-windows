@@ -58,6 +58,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private readonly WindowsTaskbar _taskbar = new();
     private readonly NotificationService _notificationService;
     private AppWindow? _appWindow;
+    private OverlappedPresenter? _overlappedPresenter;
     private WindowBounds? _lastRestoredBounds;
     private nint _hwnd;
     private uint _lastWindowDpi;
@@ -92,9 +93,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     public SettingsViewModel SettingsVm { get; }
 
-    public string SendTabTitle => Strings.SendTitle;
+    public string SendTabTitle =>
+        !string.IsNullOrEmpty(Strings.HomeSendTitle) ? Strings.HomeSendTitle : Strings.SendTitle;
 
-    public string ReceiveTabTitle => Strings.ReceiveTitle;
+    public string ReceiveTabTitle =>
+        !string.IsNullOrEmpty(Strings.HomeReceiveTitle) ? Strings.HomeReceiveTitle : Strings.ReceiveTitle;
 
     public bool AnimationsAllowed => _uiSettings.AnimationsEnabled;
 
@@ -269,9 +272,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private void ConfigureCustomTitleBar()
     {
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
-
         nint hwnd = WindowNative.GetWindowHandle(this);
         _hwnd = hwnd;
         Microsoft.UI.WindowId windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
@@ -286,8 +286,30 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
         AppWindow appWindow = AppWindow.GetFromWindowId(windowId);
         _appWindow = appWindow;
-        appWindow.Closing += OnAppWindowClosing;
-        appWindow.Changed += OnAppWindowChanged;
+
+        // Explicitly construct and attach an OverlappedPresenter before configuring the
+        // custom title bar (SetPresenter resets Win32 frame state), and avoid downcasting
+        // AppWindow.Presenter (`is OverlappedPresenter`), which CsWinRT + .NET 10 Native AOT
+        // can trim to false when OverlappedPresenter is never constructed (microsoft-ui-xaml#10471).
+        try
+        {
+            OverlappedPresenter presenter = OverlappedPresenter.Create();
+            appWindow.SetPresenter(presenter);
+            _overlappedPresenter = presenter;
+        }
+        catch (Exception)
+        {
+            _overlappedPresenter = null;
+        }
+
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            appWindow.TitleBar.ExtendsContentIntoTitleBar = true;
+            appWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        }
 
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "TotalDrop.ico");
         if (File.Exists(iconPath))
@@ -309,14 +331,16 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         _lastWindowDpi = settledDpi;
         ApplyMinimumWindowSize(appWindow, windowId, settledDpi / 96.0);
 
-        if (AppWindowTitleBar.IsCustomizationSupported())
-        {
-            appWindow.TitleBar.ExtendsContentIntoTitleBar = true;
-            appWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-        }
-
         UpdateTitleBarInsets();
+
+        appWindow.Closing += OnAppWindowClosing;
+        appWindow.Changed += OnAppWindowChanged;
     }
+
+    private bool IsOverlappedRestored(AppWindow appWindow) =>
+        _overlappedPresenter is not null
+        && appWindow.Presenter?.Kind == AppWindowPresenterKind.Overlapped
+        && _overlappedPresenter.State == OverlappedPresenterState.Restored;
 
     private static uint QueryWindowDpi(nint hwnd)
     {
@@ -361,7 +385,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     {
         try
         {
-            if (appWindow.Presenter is not OverlappedPresenter presenter)
+            OverlappedPresenter? presenter = _overlappedPresenter;
+            if (presenter is null || appWindow.Presenter?.Kind != AppWindowPresenterKind.Overlapped)
             {
                 return;
             }
@@ -377,6 +402,20 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             (int minW, int minH) = WindowBoundsPlanner.ComputeMinimumSize(dpiScale, workArea);
             presenter.PreferredMinimumWidth = minW;
             presenter.PreferredMinimumHeight = minH;
+
+            if (presenter.State == OverlappedPresenterState.Restored)
+            {
+                SizeInt32 current = appWindow.Size;
+                (int clampedW, int clampedH) = WindowBoundsPlanner.ClampToMinimumSize(
+                    current.Width,
+                    current.Height,
+                    minW,
+                    minH);
+                if (clampedW != current.Width || clampedH != current.Height)
+                {
+                    appWindow.Resize(new SizeInt32(clampedW, clampedH));
+                }
+            }
         }
         catch (Exception)
         {
@@ -410,7 +449,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
         try
         {
-            if (sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+            if (IsOverlappedRestored(sender))
             {
                 PointInt32 pos = sender.Position;
                 SizeInt32 size = sender.Size;
@@ -464,7 +503,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
                 }
                 else
                 {
-                    appWindow.Resize(new SizeInt32(clamped.Width, clamped.Height));
+                    appWindow.MoveAndResize(new RectInt32(clamped.X, clamped.Y, clamped.Width, clamped.Height));
+                    _lastRestoredBounds = clamped;
                 }
 
                 return;
@@ -1122,6 +1162,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             _appWindow = null;
         }
 
+        _overlappedPresenter = null;
+
         DismissActiveCloseDialog();
         _taskbar.ApplyProgress(_hwnd, TaskbarProgressSnapshot.None);
         _taskbar.Dispose();
@@ -1206,7 +1248,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         try
         {
             WindowBounds? toSave = _lastRestoredBounds;
-            if (appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+            if (IsOverlappedRestored(appWindow))
             {
                 PointInt32 pos = appWindow.Position;
                 SizeInt32 size = appWindow.Size;
@@ -1470,6 +1512,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
         _isWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         WindowTitleText.Opacity = _isWindowActive ? 1.0 : 0.5;
+        BrandMarkTitleViewbox.Opacity = _isWindowActive ? 1.0 : 0.6;
         UpdateTitleBarInsets();
         if (_isWindowActive)
         {
@@ -1719,10 +1762,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     public void BringToForeground()
     {
-        if (_appWindow?.Presenter is OverlappedPresenter presenter
-            && presenter.State == OverlappedPresenterState.Minimized)
+        if (_overlappedPresenter is not null
+            && _appWindow?.Presenter?.Kind == AppWindowPresenterKind.Overlapped
+            && _overlappedPresenter.State == OverlappedPresenterState.Minimized)
         {
-            presenter.Restore();
+            _overlappedPresenter.Restore();
         }
 
         Activate();

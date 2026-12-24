@@ -603,6 +603,16 @@ public sealed class WindowsShellIntegrationTests
         Assert.Equal((420, 560), WindowBoundsPlanner.ComputeMinimumSize(double.NaN));
         Assert.Equal((400, 360), WindowBoundsPlanner.ComputeMinimumSize(1.5, new WindowRect(0, 0, 400, 360)));
 
+        // ClampToMinimumSize enforces minimum floor (e.g. narrow restored window) and caps extreme values.
+        Assert.Equal((630, 1396), WindowBoundsPlanner.ClampToMinimumSize(330, 1396, 630, 840));
+        Assert.Equal((800, 840), WindowBoundsPlanner.ClampToMinimumSize(800, 400, 630, 840));
+        Assert.Equal((800, 900), WindowBoundsPlanner.ClampToMinimumSize(800, 900, 630, 840));
+        Assert.Equal((630, 840), WindowBoundsPlanner.ClampToMinimumSize(0, -50, 630, 840));
+        Assert.Equal((1, 1), WindowBoundsPlanner.ClampToMinimumSize(0, 0, 0, -10));
+        Assert.Equal(
+            (WindowBoundsPlanner.MaxPhysicalWidth, WindowBoundsPlanner.MaxPhysicalHeight),
+            WindowBoundsPlanner.ClampToMinimumSize(50_000, 50_000, 630, 840));
+
         // Disconnected monitor off to the far right gets clamped strictly inside primary 1920x1040 work area.
         WindowRect primaryWorkArea = new(0, 0, 1920, 1040);
         WindowBounds stranded = new(3500, 1800, 900, 720);
