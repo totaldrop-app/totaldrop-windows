@@ -16,7 +16,7 @@
 
 </div>
 
-Native Windows 11 desktop client, File Explorer `IExplorerCommand` shell integration, and isolated `x86_64` / `ARM64` MSIX packaging targets for **TotalDrop**, implementing **ADR 0016** (*Windows App Built with WinUI 3 and Distributed via Microsoft Store*), **ADR 0008** (*35 Languages & Regional Formatting*), and **ADR 0019** (*English by Default*).
+Native Windows 11 desktop client, File Explorer `IExplorerCommand` shell integration, and isolated `x86_64` / `ARM64` MSIX packaging targets for **[TotalDrop](https://totaldrop.app)**, implementing **ADR 0016** (*Windows App Built with WinUI 3 and Distributed via Microsoft Store*), **ADR 0008** (*35 Languages & Regional Formatting*), and **ADR 0019** (*English by Default*).
 
 ---
 
