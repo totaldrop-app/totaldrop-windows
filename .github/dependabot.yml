@@ -3,16 +3,25 @@
 
 version: 2
 updates:
-  - package-ecosystem: cargo
-    directory: /
+  # Cargo version updates are deferred until upstream totaldrop cutover completes:
+  # mirrored crates/ share Cargo.lock with totaldrop-app/totaldrop, so bumps here
+  # would duplicate review and be overwritten on resync. Security advisories remain
+  # covered by CI cargo-deny and Dependabot alerts.
+  #
+  # Windows App SDK stays on 1.8: both appxmanifests depend on
+  # Microsoft.WindowsAppRuntime.1.8, so a new minor or major is a manual change.
+  - package-ecosystem: nuget
+    directories:
+      - /ui-winui3-fluent2
+      - /ui-winui3-fluent2/TotalDrop.WinUI.Tests
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
     cooldown:
       default-days: 3
-    groups:
-      rust-dependencies:
-        patterns: ["*"]
+    ignore:
+      - dependency-name: "Microsoft.WindowsAppSDK"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   # Actions are pinned to commit SHAs; Dependabot keeps SHA and version comments current.
   - package-ecosystem: github-actions
     directory: /
