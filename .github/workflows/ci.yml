@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - os: windows-2025
             arch: win-x64
           - os: windows-11-arm
             arch: win-arm64
@@ -58,7 +58,7 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           if [ "$MATRIX_OS" = "windows-11-arm" ]; then
             rustup target add aarch64-pc-windows-msvc
-          elif [ "$MATRIX_OS" = "windows-latest" ]; then
+          elif [ "$MATRIX_OS" = "windows-2025" ]; then
             rustup target add x86_64-pc-windows-msvc
           fi
       - name: Format
@@ -125,7 +125,7 @@ jobs:
 
   windows-msvc-targets:
     name: Windows MSVC targets & manifests
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -308,7 +308,7 @@ jobs:
 
   windows-x64-msix:
     name: Windows x64 Native AOT & MSIX
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

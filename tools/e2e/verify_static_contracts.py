@@ -1533,8 +1533,8 @@ def check_workflows_and_subplatform_scripts(root: Path) -> None:
     if "windows-x64-msix" not in jobs:
         raise ValueError(".github/workflows/ci.yml missing job 'windows-x64-msix'")
     win_job = jobs["windows-x64-msix"]
-    if not re.search(r"runs-on:\s*(windows-latest|windows-2025)\b", win_job):
-        raise ValueError("ci.yml windows-x64-msix must run on windows-latest or windows-2025")
+    if not re.search(r"runs-on:\s*windows-2025\b", win_job):
+        raise ValueError("ci.yml windows-x64-msix must run on pinned windows-2025")
     if not re.search(r'dotnet-version:\s*["\']?10\.0\.x["\']?', win_job):
         raise ValueError("ci.yml windows-x64-msix must pin .NET 10 (dotnet-version: 10.0.x)")
     if "rustup" not in win_job:
@@ -2756,8 +2756,8 @@ def check_m4_release_and_arm64_workflows(root: Path) -> None:
     if "tools/check-versions.py --store --require-store-identity" not in preflight:
         raise ValueError("windows-release.yml preflight missing Store identity/version check")
 
-    if not re.search(r"runs-on:\s*(windows-latest|windows-2025)\b", rel_jobs["build-x64"]):
-        raise ValueError("windows-release.yml build-x64 must run on windows-latest or windows-2025")
+    if not re.search(r"runs-on:\s*windows-2025\b", rel_jobs["build-x64"]):
+        raise ValueError("windows-release.yml build-x64 must run on pinned windows-2025")
     if not re.search(r"runs-on:\s*windows-11-arm\b", rel_jobs["build-arm64"]):
         raise ValueError("windows-release.yml build-arm64 must run on windows-11-arm")
 
