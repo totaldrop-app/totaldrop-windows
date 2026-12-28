@@ -207,64 +207,198 @@ jobs:
             @{
               Name = "synthetic-attr-pass"
               Xml  = '<REPORT OVERALL_RESULT="PASS"><REQUIREMENTS><REQUIREMENT><TEST NAME="Supported APIs" RESULT="PASS" /></REQUIREMENT></REQUIREMENTS></REPORT>'
+              AllowOptionalBlockedExe = $false
+              ExpectAll = @("WACK report PASS:")
             },
             @{
               Name = "real-appcert-child-result-pass"
               Xml  = '<?xml version="1.0" encoding="utf-8"?><?xml-stylesheet type="text/xsl" href="C:\ProgramData\Windows App Certification Kit\results.xsl"?><REPORT OVERALL_RESULT="PASS" VERSION="10.0.26100.1"><REQUIREMENTS><REQUIREMENT NUMBER="10" TITLE="Deployment and launch tests"><TEST INDEX="47" NAME="App launch" EXECUTIONTIME="00h:00m:11s.42" OPTIONAL="FALSE"><RESULT><![CDATA[PASS]]></RESULT><MESSAGES /></TEST></REQUIREMENT></REQUIREMENTS></REPORT>'
+              AllowOptionalBlockedExe = $false
+              ExpectAll = @("WACK report PASS:")
+            },
+            @{
+              Name = "optional-blocked-exe-allowed"
+              Xml  = '<?xml version="1.0" encoding="utf-8"?><REPORT OVERALL_RESULT="PASS" VERSION="10.0.26100.1"><REQUIREMENTS><REQUIREMENT NUMBER="10" TITLE="Deployment and launch tests"><TEST INDEX="47" NAME="App launch" OPTIONAL="FALSE"><RESULT><![CDATA[PASS]]></RESULT></TEST><TEST INDEX="99" NAME="Blocked executables" OPTIONAL="TRUE"><RESULT><![CDATA[FAIL]]></RESULT></TEST></REQUIREMENT></REQUIREMENTS></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("WACK WARNING:", "Blocked executables", "excepted=1")
             }
           )
           foreach ($case in $posCases) {
             $casePath = Join-Path $tmpDir "$($case.Name).xml"
             Set-Content -LiteralPath $casePath -Encoding UTF8 -Value $case.Xml
-            pwsh -NoProfile -File .\tools\run-wack.ps1 -CheckReportOnly -ReportPath $casePath
-            if ($LASTEXITCODE -ne 0) {
-              throw "Expected tools/run-wack.ps1 -CheckReportOnly to PASS on positive case '$($case.Name)' (exit=$LASTEXITCODE)"
+            $wackArgs = @("-NoProfile", "-File", ".\tools\run-wack.ps1", "-CheckReportOnly", "-ReportPath", $casePath)
+            if ($case.AllowOptionalBlockedExe) {
+              $wackArgs += "-AllowOptionalSModeBlockedExe"
+            }
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+              $posOut = (& pwsh @wackArgs 2>&1 | Out-String)
+              $posCode = $LASTEXITCODE
+            }
+            finally {
+              $ErrorActionPreference = $prevEap
+            }
+            if ($posCode -ne 0) {
+              throw "Expected tools/run-wack.ps1 -CheckReportOnly to PASS on positive case '$($case.Name)' (exit=$posCode): $posOut"
+            }
+            foreach ($needle in $case.ExpectAll) {
+              if ($posOut -notmatch [regex]::Escape($needle)) {
+                throw "Expected '$needle' in WACK output for positive case '$($case.Name)', got: $posOut"
+              }
             }
           }
           $negCases = @(
             @{
               Name      = "real-appcert-child-result-fail"
               Xml       = '<?xml version="1.0" encoding="utf-8"?><?xml-stylesheet type="text/xsl" href="C:\ProgramData\Windows App Certification Kit\results.xsl"?><REPORT OVERALL_RESULT="PASS" VERSION="10.0.26100.1"><REQUIREMENTS><REQUIREMENT NUMBER="10" TITLE="Deployment and launch tests"><TEST INDEX="47" NAME="App launch" EXECUTIONTIME="00h:00m:11s.42" OPTIONAL="FALSE"><RESULT><![CDATA[FAIL]]></RESULT><MESSAGES /></TEST></REQUIREMENT></REQUIREMENTS></REPORT>'
+              AllowOptionalBlockedExe = $false
               ExpectAll = @("App launch", "FAIL")
             },
             @{
               Name      = "lowercase-fail"
               Xml       = '<REPORT OVERALL_RESULT="PASS"><REQUIREMENTS><REQUIREMENT><TEST NAME="Supported APIs" result="fail" /></REQUIREMENT></REQUIREMENTS></REPORT>'
+              AllowOptionalBlockedExe = $false
               ExpectAll = @("Supported APIs", "fail")
             },
             @{
               Name      = "error-result"
               Xml       = '<REPORT OVERALL_RESULT="PASS"><REQUIREMENTS><REQUIREMENT><TEST NAME="Crash Test" RESULT="ERROR" /></REQUIREMENT></REQUIREMENTS></REPORT>'
+              AllowOptionalBlockedExe = $false
               ExpectAll = @("Crash Test", "ERROR")
             },
             @{
               Name      = "empty-report"
               Xml       = '<REPORT OVERALL_RESULT="PASS"></REPORT>'
+              AllowOptionalBlockedExe = $false
               ExpectAll = @("zero <TEST>")
             },
             @{
               Name      = "duplicate-test-result-attr"
               Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="Shadowed" RESULT="PASS" result="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $false
               ExpectAll = @("Shadowed", "duplicate")
             },
             @{
               Name      = "duplicate-overall-result-attr"
               Xml       = '<REPORT OVERALL_RESULT="PASS" overall_result="FAIL"><TEST NAME="Supported APIs" RESULT="PASS" /></REPORT>'
+              AllowOptionalBlockedExe = $false
               ExpectAll = @("OVERALL_RESULT", "duplicate")
             },
             @{
               Name      = "all-skipped-zero-pass"
               Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="Supported APIs" RESULT="SKIPPED" /></REPORT>'
+              AllowOptionalBlockedExe = $false
               ExpectAll = @("zero PASS")
+            },
+            @{
+              Name      = "optional-blocked-exe-denied-by-default"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $false
+              ExpectAll = @("Blocked executables", "FAIL")
+            },
+            @{
+              Name      = "non-optional-blocked-exe-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="FALSE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "FAIL")
+            },
+            @{
+              Name      = "missing-optional-blocked-exe-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "FAIL")
+            },
+            @{
+              Name      = "other-optional-test-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Supported APIs" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Supported APIs", "FAIL")
+            },
+            @{
+              Name      = "blocked-exe-plus-other-fail-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="FAIL" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("App launch", "FAIL")
+            },
+            @{
+              Name      = "blocked-exe-overall-fail-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="FAIL"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("OVERALL_RESULT='FAIL'")
+            },
+            @{
+              Name      = "blocked-exe-error-result-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="ERROR" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "ERROR")
+            },
+            @{
+              Name      = "blocked-exe-warning-result-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="WARNING" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "WARNING")
+            },
+            @{
+              Name      = "blocked-exe-duplicate-optional-attr-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" optional="FALSE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "FAIL")
+            },
+            @{
+              Name      = "blocked-exe-duplicate-name-attr-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" name="App launch" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "FAIL")
+            },
+            @{
+              Name      = "blocked-exe-child-optional-conflict-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL"><OPTIONAL>FALSE</OPTIONAL></TEST></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "FAIL")
+            },
+            @{
+              Name      = "blocked-exe-namespaced-attr-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS" xmlns:x="urn:test"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST x:NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "FAIL")
+            },
+            @{
+              Name      = "blocked-exe-attr-and-child-result-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL"><RESULT>FAIL</RESULT></TEST></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("Blocked executables", "duplicate")
+            },
+            @{
+              Name      = "blocked-exe-zero-pass-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("zero PASS")
+            },
+            @{
+              Name      = "blocked-exe-duplicate-test-entry-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="App launch" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("more than one")
+            },
+            @{
+              Name      = "blocked-exe-mixed-pass-and-fail-with-flag"
+              Xml       = '<REPORT OVERALL_RESULT="PASS"><TEST NAME="Blocked executables" OPTIONAL="FALSE" RESULT="PASS" /><TEST NAME="Blocked executables" OPTIONAL="TRUE" RESULT="FAIL" /></REPORT>'
+              AllowOptionalBlockedExe = $true
+              ExpectAll = @("more than one")
             }
           )
           foreach ($case in $negCases) {
             $casePath = Join-Path $tmpDir "$($case.Name).xml"
             Set-Content -LiteralPath $casePath -Encoding UTF8 -Value $case.Xml
+            $wackArgs = @("-NoProfile", "-File", ".\tools\run-wack.ps1", "-CheckReportOnly", "-ReportPath", $casePath)
+            if ($case.AllowOptionalBlockedExe) {
+              $wackArgs += "-AllowOptionalSModeBlockedExe"
+            }
             $prevEap = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             try {
-              $failOut = (& pwsh -NoProfile -File .\tools\run-wack.ps1 -CheckReportOnly -ReportPath $casePath 2>&1 | Out-String)
+              $failOut = (& pwsh @wackArgs 2>&1 | Out-String)
               $failCode = $LASTEXITCODE
             }
             finally {
@@ -279,7 +413,7 @@ jobs:
               }
             }
           }
-          Write-Host "WACK -CheckReportOnly 2 positive & 7 negative smoke tests OK"
+          Write-Host "WACK -CheckReportOnly 3 positive & 23 negative smoke tests OK"
           $global:LASTEXITCODE = 0
       - name: Validate XML well-formedness (.xaml, .appxmanifest, app.manifest, and 35-locale .resw)
         shell: pwsh
