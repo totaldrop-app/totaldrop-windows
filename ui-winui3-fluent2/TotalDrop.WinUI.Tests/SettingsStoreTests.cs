@@ -289,30 +289,30 @@ public sealed class SettingsStoreTests
         }
 
         // 4b. STUN server validation accepts Rust-resolvable host:port forms and rejects schemes, missing/invalid ports, whitespace, and control/Bidi chars.
-        Assert.True(SettingsStore.IsValidStunServer("stun.cloudflare.com:3478"));
-        Assert.True(SettingsStore.IsValidStunServer("stun.cloudflare.com.:3478"));
-        Assert.True(SettingsStore.IsValidStunServer("stun.cloudflare.com:03478"));
-        Assert.True(SettingsStore.IsValidStunServer("STUN.CLOUDFLARE.COM:3478"));
+        Assert.True(SettingsStore.IsValidStunServer("stun.example.test:3478"));
+        Assert.True(SettingsStore.IsValidStunServer("stun.example.test.:3478"));
+        Assert.True(SettingsStore.IsValidStunServer("stun.example.test:03478"));
+        Assert.True(SettingsStore.IsValidStunServer("STUN.EXAMPLE.TEST:3478"));
         Assert.True(SettingsStore.IsValidStunServer("127.0.0.1:3478"));
         Assert.True(SettingsStore.IsValidStunServer("[2001:db8::1]:3478"));
         foreach (string badStun in new[]
         {
-            "stun://stun.cloudflare.com:3478",
-            "stun.cloudflare.com",
-            "stun.cloudflare.com:0",
-            "stun.cloudflare.com:00000",
-            "stun.cloudflare.com:65536",
-            "stun.cloudflare.com:abc",
-            "stun.cloudflare.com:3478/extra",
-            "user@stun.cloudflare.com:3478",
-            "stun.cloudflare.com:3478 ",
+            "stun://stun.example.test:3478",
+            "stun.example.test",
+            "stun.example.test:0",
+            "stun.example.test:00000",
+            "stun.example.test:65536",
+            "stun.example.test:abc",
+            "stun.example.test:3478/extra",
+            "user@stun.example.test:3478",
+            "stun.example.test:3478 ",
             "bad host:3478",
             "[not-ipv6]:3478",
             "stun\u202E.example:3478",
             "stun%2eexample.com:3478",
             "stun..example.com:3478",
             ".:3478",
-            "stun.cloudflare.com..:3478",
+            "stun.example.test..:3478",
         })
         {
             Assert.False(SettingsStore.IsValidStunServer(badStun), $"Expected invalid STUN server: {badStun}");
