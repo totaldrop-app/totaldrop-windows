@@ -413,7 +413,36 @@ jobs:
               }
             }
           }
-          Write-Host "WACK -CheckReportOnly 3 positive & 23 negative smoke tests OK"
+          $badExtPkg = Join-Path $tmpDir "dummy.msix"
+          Set-Content -LiteralPath $badExtPkg -Encoding ASCII -Value "stub"
+          $badExtReport = Join-Path $tmpDir "report.txt"
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          try {
+            $badExtOut = (& pwsh -NoProfile -File ".\tools\run-wack.ps1" -PackagePath $badExtPkg -ReportPath $badExtReport 2>&1 | Out-String)
+            $badExtCode = $LASTEXITCODE
+          }
+          finally {
+            $ErrorActionPreference = $prevEap
+          }
+          if ($badExtCode -eq 0 -or $badExtOut -notmatch [regex]::Escape(".xml extension")) {
+            throw "Expected non-.xml -ReportPath to be rejected (exit=$badExtCode): $badExtOut"
+          }
+          $dtdPath = Join-Path $tmpDir "neg_dtd_prohibited.xml"
+          Set-Content -LiteralPath $dtdPath -Encoding UTF8 -Value '<!DOCTYPE REPORT [<!ENTITY x "boom">]><REPORT OVERALL_RESULT="PASS"><TEST NAME="T" RESULT="PASS"/></REPORT>'
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          try {
+            $dtdOut = (& pwsh -NoProfile -File ".\tools\run-wack.ps1" -CheckReportOnly -ReportPath $dtdPath 2>&1 | Out-String)
+            $dtdCode = $LASTEXITCODE
+          }
+          finally {
+            $ErrorActionPreference = $prevEap
+          }
+          if ($dtdCode -eq 0 -or $dtdOut -notmatch [regex]::Escape("unsafe XML report")) {
+            throw "Expected DTD XML report to be rejected (exit=$dtdCode): $dtdOut"
+          }
+          Write-Host "WACK -CheckReportOnly 3 positive & 25 negative smoke tests OK"
           $global:LASTEXITCODE = 0
       - name: Validate XML well-formedness (.xaml, .appxmanifest, app.manifest, and 35-locale .resw)
         shell: pwsh

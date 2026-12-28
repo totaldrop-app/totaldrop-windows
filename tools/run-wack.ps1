@@ -272,6 +272,44 @@ function Format-SanitizedWackText {
     return $sb.ToString()
 }
 
+function Assert-SafeWackReportOutputPath {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$CandidatePath
+    )
+
+    if (-not [System.IO.Path]::GetExtension($CandidatePath).Equals(".xml", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $safePath = Format-SanitizedWackText -Value $CandidatePath
+        throw "WACK report output path must have an .xml extension: $safePath"
+    }
+    if (Test-Path -LiteralPath $CandidatePath -PathType Container) {
+        $safePath = Format-SanitizedWackText -Value $CandidatePath
+        throw "WACK report output path must not be a directory: $safePath"
+    }
+    if (Test-Path -LiteralPath $CandidatePath) {
+        $targetItem = Get-Item -LiteralPath $CandidatePath -Force
+        if (($targetItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            $safePath = Format-SanitizedWackText -Value $CandidatePath
+            throw "WACK report output path must not be a reparse point or symlink: $safePath"
+        }
+    }
+    $ancestor = Split-Path -Parent $CandidatePath
+    while (-not [string]::IsNullOrWhiteSpace($ancestor)) {
+        if (Test-Path -LiteralPath $ancestor) {
+            $ancestorItem = Get-Item -LiteralPath $ancestor -Force
+            if (($ancestorItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                $safeAncestor = Format-SanitizedWackText -Value $ancestor
+                throw "WACK report output ancestor directory must not be a reparse point or symlink: $safeAncestor"
+            }
+        }
+        $nextAncestor = Split-Path -Parent $ancestor
+        if ($nextAncestor -eq $ancestor) {
+            break
+        }
+        $ancestor = $nextAncestor
+    }
+}
+
 function Test-WackReportXml {
     param(
         [Parameter(Mandatory = $true)]
@@ -288,12 +326,19 @@ function Test-WackReportXml {
     }
     $resolvedFile = (Resolve-Path -LiteralPath $ReportFile).Path
     $safeResolvedFile = Format-SanitizedWackText -Value $resolvedFile
+    $reportItem = Get-Item -LiteralPath $resolvedFile -Force
+    if (($reportItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        [Console]::Error.WriteLine("WACK error: refusing to read reparse-point report file: $safeResolvedFile")
+        return $false
+    }
 
     $doc = [System.Xml.XmlDocument]::new()
     $doc.XmlResolver = $null
     $readerSettings = [System.Xml.XmlReaderSettings]::new()
     $readerSettings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
     $readerSettings.XmlResolver = $null
+    $readerSettings.MaxCharactersInDocument = 67108864
+    $readerSettings.MaxCharactersFromEntities = 1024
 
     try {
         $fs = [System.IO.File]::OpenRead($resolvedFile)
@@ -557,6 +602,7 @@ $resolvedReport = if ([string]::IsNullOrWhiteSpace($ReportPath)) {
 } else {
     $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportPath)
 }
+Assert-SafeWackReportOutputPath -CandidatePath $resolvedReport
 $reportParent = Split-Path -Parent $resolvedReport
 if (-not [string]::IsNullOrWhiteSpace($reportParent)) {
     New-Item -ItemType Directory -Force -Path $reportParent | Out-Null
@@ -570,6 +616,7 @@ Write-Host "    appcert: $appCert"
 Write-Host "    package: $resolvedPackage"
 Write-Host "    report:  $resolvedReport"
 
+Assert-SafeWackReportOutputPath -CandidatePath $resolvedReport
 if (Test-Path -LiteralPath $resolvedReport) {
     Remove-Item -LiteralPath $resolvedReport -Force
 }
