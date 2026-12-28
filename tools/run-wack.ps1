@@ -8,6 +8,10 @@
     Runs Windows App Certification Kit (WACK / appcert.exe) against a TotalDrop
     .msix or .msixbundle package on an interactive Windows 11 desktop, or
     validates an existing WACK XML report with -CheckReportOnly (ADR 0016).
+    Enforces zero failed <TEST> entries by default; pass
+    -AllowOptionalSModeBlockedExe to allow strictly one OPTIONAL="TRUE"
+    "Blocked executables" S Mode FAIL while keeping OVERALL_RESULT="PASS" and
+    zero other failures.
 #>
 
 [CmdletBinding()]
@@ -22,7 +26,10 @@ param(
     [string]$AppCertPath = "",
 
     [Parameter()]
-    [switch]$CheckReportOnly
+    [switch]$CheckReportOnly,
+
+    [Parameter()]
+    [switch]$AllowOptionalSModeBlockedExe
 )
 
 Set-StrictMode -Version Latest
@@ -268,7 +275,10 @@ function Format-SanitizedWackText {
 function Test-WackReportXml {
     param(
         [Parameter(Mandatory = $true)]
-        [string]$ReportFile
+        [string]$ReportFile,
+
+        [Parameter()]
+        [switch]$AllowOptionalSModeBlockedExe
     )
 
     if (-not (Test-Path -LiteralPath $ReportFile -PathType Leaf)) {
@@ -347,20 +357,42 @@ function Test-WackReportXml {
 
     $allowedTestResults = @("PASS", "NOT APPLICABLE", "SKIPPED")
     $failedTests = [System.Collections.Generic.List[string]]::new()
+    $exceptedOptionalTests = [System.Collections.Generic.List[string]]::new()
+    $blockedExeTotalCount = 0
     $passCount = 0
     foreach ($testNode in $testNodes) {
+        $allNameValues = Get-XmlAttributeValues -Node $testNode -AttributeName "NAME"
+        $allOptionalValues = Get-XmlAttributeValues -Node $testNode -AttributeName "OPTIONAL"
+        foreach ($nvCheck in $allNameValues) {
+            if ($nvCheck.Trim().Equals("Blocked executables", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $blockedExeTotalCount++
+                break
+            }
+        }
+
         $resultValues = Get-XmlAttributeValues -Node $testNode -AttributeName "RESULT"
+        $hasChildResult = $false
+        $hasChildNameOrOptional = $false
+        $resultNodeNamespace = ""
         foreach ($child in $testNode.ChildNodes) {
-            if (
-                $child.NodeType -eq [System.Xml.XmlNodeType]::Element -and
-                $child.LocalName.Equals("RESULT", [System.StringComparison]::OrdinalIgnoreCase)
-            ) {
-                $resultValues.Add([string]$child.InnerText)
+            if ($child.NodeType -eq [System.Xml.XmlNodeType]::Element) {
+                if ($child.LocalName.Equals("RESULT", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $resultValues.Add([string]$child.InnerText)
+                    $hasChildResult = $true
+                    $resultNodeNamespace = [string]$child.NamespaceURI
+                }
+                elseif (
+                    $child.LocalName.Equals("NAME", [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $child.LocalName.Equals("OPTIONAL", [System.StringComparison]::OrdinalIgnoreCase)
+                ) {
+                    $hasChildNameOrOptional = $true
+                }
             }
         }
 
         $testFailed = $false
         $displayResult = ""
+        $resultNorm = ""
         if ($resultValues.Count -eq 0) {
             $testFailed = $true
             $displayResult = "<missing>"
@@ -388,7 +420,7 @@ function Test-WackReportXml {
 
         if ($testFailed) {
             $testName = ""
-            foreach ($nv in (Get-XmlAttributeValues -Node $testNode -AttributeName "NAME")) {
+            foreach ($nv in $allNameValues) {
                 if (-not [string]::IsNullOrWhiteSpace($nv)) {
                     $testName = $nv.Trim()
                     break
@@ -407,14 +439,63 @@ function Test-WackReportXml {
             }
             $safeTestName = Format-SanitizedWackText -Value $testName
             $safeDisplayResult = Format-SanitizedWackText -Value $displayResult
-            $failedTests.Add("$safeTestName (RESULT='$safeDisplayResult')")
+
+            $hasNamespacedAttr = $false
+            if ($null -ne $testNode.Attributes) {
+                foreach ($attr in $testNode.Attributes) {
+                    if ($attr.NamespaceURI -eq "http://www.w3.org/2000/xmlns/") {
+                        continue
+                    }
+                    if (
+                        -not [string]::IsNullOrEmpty($attr.NamespaceURI) -and (
+                            $attr.LocalName.Equals("NAME", [System.StringComparison]::OrdinalIgnoreCase) -or
+                            $attr.LocalName.Equals("OPTIONAL", [System.StringComparison]::OrdinalIgnoreCase) -or
+                            $attr.LocalName.Equals("RESULT", [System.StringComparison]::OrdinalIgnoreCase)
+                        )
+                    ) {
+                        $hasNamespacedAttr = $true
+                        break
+                    }
+                }
+            }
+            $resultNamespaceClean = (-not $hasChildResult) -or [string]::IsNullOrEmpty($resultNodeNamespace)
+
+            $isAllowedOptionalBlockedExe = (
+                $AllowOptionalSModeBlockedExe -and
+                [string]::IsNullOrEmpty($testNode.NamespaceURI) -and
+                (-not $hasNamespacedAttr) -and
+                $resultNamespaceClean -and
+                (-not $hasChildNameOrOptional) -and
+                ($resultValues.Count -eq 1) -and
+                ($resultNorm -eq "FAIL") -and
+                ($allNameValues.Count -eq 1) -and
+                ($allNameValues[0].Trim().Equals("Blocked executables", [System.StringComparison]::OrdinalIgnoreCase)) -and
+                ($allOptionalValues.Count -eq 1) -and
+                ($allOptionalValues[0].Trim().Equals("TRUE", [System.StringComparison]::OrdinalIgnoreCase))
+            )
+            if ($isAllowedOptionalBlockedExe) {
+                $safeOptional = Format-SanitizedWackText -Value $allOptionalValues[0].Trim()
+                $exceptedOptionalTests.Add("$safeTestName (RESULT='$safeDisplayResult', OPTIONAL='$safeOptional')")
+            }
+            else {
+                $failedTests.Add("$safeTestName (RESULT='$safeDisplayResult')")
+            }
         }
     }
 
-    $passed = ($null -eq $overallError) -and ($overall -eq "PASS") -and ($testNodes.Count -ge 1) -and ($passCount -ge 1) -and ($failedTests.Count -eq 0)
+    $duplicateBlockedExe = ($exceptedOptionalTests.Count -gt 0) -and ($blockedExeTotalCount -gt 1)
+    $passed = (
+        ($null -eq $overallError) -and
+        ($overall -eq "PASS") -and
+        ($testNodes.Count -ge 1) -and
+        ($passCount -ge 1) -and
+        ($failedTests.Count -eq 0) -and
+        ($exceptedOptionalTests.Count -le 1) -and
+        (-not $duplicateBlockedExe)
+    )
     if (-not $passed) {
         $safeOverallRaw = Format-SanitizedWackText -Value $overallRaw
-        [Console]::Error.WriteLine("WACK report FAILED: $safeResolvedFile (OVERALL_RESULT='$safeOverallRaw', tests=$($testNodes.Count), passed=$passCount, failed=$($failedTests.Count))")
+        [Console]::Error.WriteLine("WACK report FAILED: $safeResolvedFile (OVERALL_RESULT='$safeOverallRaw', tests=$($testNodes.Count), passed=$passCount, failed=$($failedTests.Count), excepted=$($exceptedOptionalTests.Count))")
         if ($null -ne $overallError) {
             [Console]::Error.WriteLine((Format-SanitizedWackText -Value $overallError))
         }
@@ -424,13 +505,27 @@ function Test-WackReportXml {
         elseif ($passCount -lt 1) {
             [Console]::Error.WriteLine("WACK error: report contains zero PASS <TEST> elements (all tests skipped, not applicable, or failed)")
         }
+        if ($exceptedOptionalTests.Count -gt 1 -or $duplicateBlockedExe) {
+            [Console]::Error.WriteLine("WACK error: allowed optional S Mode exception matched more than one 'Blocked executables' <TEST> entry ($blockedExeTotalCount)")
+        }
         foreach ($failedEntry in $failedTests) {
             [Console]::Error.WriteLine("WACK FAILED test: $failedEntry")
+        }
+        foreach ($exceptedEntry in $exceptedOptionalTests) {
+            [Console]::Error.WriteLine("WACK excepted optional S Mode test: $exceptedEntry")
         }
         return $false
     }
 
-    Write-Host "WACK report PASS: $safeResolvedFile (tests=$($testNodes.Count), passed=$passCount, failed=0)"
+    if ($exceptedOptionalTests.Count -gt 0) {
+        foreach ($exceptedEntry in $exceptedOptionalTests) {
+            Write-Host "WACK WARNING: allowed optional S Mode failure via -AllowOptionalSModeBlockedExe: $exceptedEntry"
+        }
+        Write-Host "WACK report PASS (with optional S Mode exception): $safeResolvedFile (tests=$($testNodes.Count), passed=$passCount, failed=0, excepted=$($exceptedOptionalTests.Count))"
+    }
+    else {
+        Write-Host "WACK report PASS: $safeResolvedFile (tests=$($testNodes.Count), passed=$passCount, failed=0)"
+    }
     return $true
 }
 
@@ -438,7 +533,7 @@ if ($CheckReportOnly) {
     if ([string]::IsNullOrWhiteSpace($ReportPath)) {
         throw "-ReportPath is required when -CheckReportOnly is specified."
     }
-    $ok = Test-WackReportXml -ReportFile $ReportPath
+    $ok = Test-WackReportXml -ReportFile $ReportPath -AllowOptionalSModeBlockedExe:$AllowOptionalSModeBlockedExe
     if (-not $ok) {
         exit 1
     }
@@ -496,7 +591,7 @@ finally {
 
 $reportValid = $false
 if (Test-Path -LiteralPath $resolvedReport -PathType Leaf) {
-    $reportValid = Test-WackReportXml -ReportFile $resolvedReport
+    $reportValid = Test-WackReportXml -ReportFile $resolvedReport -AllowOptionalSModeBlockedExe:$AllowOptionalSModeBlockedExe
 } else {
     $safeExpectedReport = Format-SanitizedWackText -Value $resolvedReport
     [Console]::Error.WriteLine("WACK error: appcert.exe did not generate expected XML report at $safeExpectedReport")
