@@ -28,7 +28,7 @@ env:
 jobs:
   package:
     name: Validate Recipe (portable-zip / x86_64)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 15
     permissions:
       contents: read

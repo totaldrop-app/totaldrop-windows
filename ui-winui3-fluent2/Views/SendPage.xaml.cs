@@ -9,16 +9,14 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.Windows.Storage.Pickers;
 using TotalDrop.WinUI.Interop;
 using TotalDrop.WinUI.Services;
 using TotalDrop.WinUI.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
-using Windows.Storage;
-using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI.ViewManagement;
-using WinRT.Interop;
 
 namespace TotalDrop.WinUI.Views;
 
@@ -330,12 +328,16 @@ public sealed partial class SendPage : Page
         try
         {
             List<string> rawPaths = [];
+            WindowId windowId = Win32Interop.GetWindowIdFromWindow(ownerHwnd);
+            if (windowId.Value == 0)
+            {
+                return null;
+            }
+
             if (pickFolder)
             {
-                FolderPicker picker = new();
-                picker.FileTypeFilter.Add("*");
-                InitializeWithWindow.Initialize(picker, ownerHwnd);
-                StorageFolder? folder = await picker.PickSingleFolderAsync();
+                FolderPicker picker = new(windowId);
+                PickFolderResult? folder = await picker.PickSingleFolderAsync();
                 if (folder is not null && !string.IsNullOrWhiteSpace(folder.Path))
                 {
                     rawPaths.Add(folder.Path);
@@ -343,13 +345,11 @@ public sealed partial class SendPage : Page
             }
             else
             {
-                FileOpenPicker picker = new();
-                picker.FileTypeFilter.Add("*");
-                InitializeWithWindow.Initialize(picker, ownerHwnd);
-                IReadOnlyList<StorageFile> picked = await picker.PickMultipleFilesAsync();
+                FileOpenPicker picker = new(windowId);
+                IReadOnlyList<PickFileResult> picked = await picker.PickMultipleFilesAsync();
                 if (picked is { Count: > 0 })
                 {
-                    foreach (StorageFile file in picked)
+                    foreach (PickFileResult file in picked)
                     {
                         if (!string.IsNullOrWhiteSpace(file.Path))
                         {

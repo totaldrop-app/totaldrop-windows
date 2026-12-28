@@ -7,15 +7,13 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.Windows.Storage.Pickers;
 using TotalDrop.WinUI.Interop;
 using TotalDrop.WinUI.Services;
 using TotalDrop.WinUI.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Storage;
-using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI.ViewManagement;
-using WinRT.Interop;
 
 namespace TotalDrop.WinUI.Views;
 
@@ -339,7 +337,13 @@ public sealed partial class ReceivePage : Page
 
     private async void OnChooseDestinationClick(object sender, RoutedEventArgs e)
     {
-        if (_isPickerOpen || ViewModel.Phase != ReceivePhase.Offer)
+        if (_isPickerOpen || ViewModel.Phase != ReceivePhase.Offer || XamlRoot?.ContentIslandEnvironment is null)
+        {
+            return;
+        }
+
+        WindowId windowId = XamlRoot.ContentIslandEnvironment.AppWindowId;
+        if (windowId.Value == 0)
         {
             return;
         }
@@ -347,15 +351,8 @@ public sealed partial class ReceivePage : Page
         _isPickerOpen = true;
         try
         {
-            FolderPicker picker = new();
-            picker.FileTypeFilter.Add("*");
-            if (XamlRoot?.ContentIslandEnvironment is not null)
-            {
-                nint hwnd = Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId);
-                InitializeWithWindow.Initialize(picker, hwnd);
-            }
-
-            StorageFolder? folder = await picker.PickSingleFolderAsync();
+            FolderPicker picker = new(windowId);
+            PickFolderResult? folder = await picker.PickSingleFolderAsync();
             if (ViewModel.Phase == ReceivePhase.Offer && folder is not null && !string.IsNullOrWhiteSpace(folder.Path))
             {
                 ViewModel.DestinationFolder = folder.Path;

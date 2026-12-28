@@ -68,7 +68,7 @@ TotalDrop requires **no account, no login, no credentials, no phone number, no e
 
 TotalDrop contains **zero self-updating logic**:
 - It has no built-in auto-updater, no background update-check task, and no code path that downloads or executes external binaries, installers, or scripts.
-- All application updates and `Microsoft.WindowsAppRuntime.1.8` framework updates are delivered exclusively through the Microsoft Store.
+- All application updates and `Microsoft.WindowsAppRuntime.2` framework updates are delivered exclusively through the Microsoft Store.
 
 ---
 

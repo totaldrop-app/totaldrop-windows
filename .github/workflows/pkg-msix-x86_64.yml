@@ -37,7 +37,7 @@ env:
 jobs:
   package:
     name: Build & Verify (msix / x86_64)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 35
     permissions:
       contents: read

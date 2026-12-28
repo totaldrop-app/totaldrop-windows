@@ -838,7 +838,7 @@ def run_test_suite(
             inst = installers[0]
             assert inst.get("Architecture") == arch, inst
             assert inst.get("InstallerType") == "msix", inst
-            assert inst.get("MinimumOSVersion") == "10.0.19041.0", inst
+            assert inst.get("MinimumOSVersion") == "10.0.26100.0", inst
             assert inst.get("Platform") == ["Windows.Desktop"], inst
 
             rec = tomllib.loads((repo_root / "subplatforms" / "winget" / sub_arch / "RECIPE.toml").read_text(encoding="utf-8"))

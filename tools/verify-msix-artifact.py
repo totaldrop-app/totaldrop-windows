@@ -5,7 +5,7 @@
 """Deep structural, PRI, PE32+ hardening, CRT, COM, manifest, bundle, upload, and live C ABI verifier for TotalDrop MSIX packages.
 
 Uses only the Python standard library so it runs cleanly on GitHub Actions
-`ubuntu-latest`, `windows-latest`, and `windows-11-arm` runners without extra dependencies.
+`ubuntu-latest`, `windows-2025`, and `windows-11-arm` runners without extra dependencies.
 """
 
 from __future__ import annotations
@@ -1957,7 +1957,7 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
         if len(prop_val) > 256:
             raise ValueError(f"AppxManifest.xml <Properties>/<{prop_tag}> exceeds 256 characters")
 
-    # 0b. <Dependencies> exact Windows.Desktop >= 10.0.19041.0 and Microsoft.WindowsAppRuntime.1.8.
+    # 0b. <Dependencies> exact Windows.Desktop >= 10.0.26100.0 and Microsoft.WindowsAppRuntime.2.
     doc_deps = manifest_root.findall(f".//{appx_ns}Dependencies")
     direct_deps = manifest_root.findall(f"{appx_ns}Dependencies")
     if len(doc_deps) != 1 or len(direct_deps) != 1:
@@ -1974,10 +1974,10 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
             f"(doc={len(doc_tdfs)}, direct={len(direct_tdfs)})"
         )
     tdf = direct_tdfs[0]
-    if tdf.attrib.get("Name") != "Windows.Desktop" or tdf.attrib.get("MinVersion") != "10.0.19041.0":
+    if tdf.attrib.get("Name") != "Windows.Desktop" or tdf.attrib.get("MinVersion") != "10.0.26100.0":
         raise ValueError(
             "AppxManifest.xml <TargetDeviceFamily> must specify Name='Windows.Desktop' "
-            f"MinVersion='10.0.19041.0', got {tdf.attrib!r}"
+            f"MinVersion='10.0.26100.0', got {tdf.attrib!r}"
         )
     doc_pkg_deps = manifest_root.findall(f".//{appx_ns}PackageDependency")
     direct_pkg_deps = deps_el.findall(f"{appx_ns}PackageDependency")
@@ -1986,7 +1986,7 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
             "AppxManifest.xml contains <PackageDependency> outside top-level <Dependencies>"
         )
     winappsdk_deps = [
-        dep for dep in direct_pkg_deps if dep.attrib.get("Name") == "Microsoft.WindowsAppRuntime.1.8"
+        dep for dep in direct_pkg_deps if dep.attrib.get("Name") == "Microsoft.WindowsAppRuntime.2"
     ]
     if (
         len(winappsdk_deps) != 1
@@ -1995,7 +1995,7 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
     ):
         raise ValueError(
             "AppxManifest.xml <Dependencies> must declare exactly 1 valid "
-            "<PackageDependency Name='Microsoft.WindowsAppRuntime.1.8' ...>"
+            "<PackageDependency Name='Microsoft.WindowsAppRuntime.2' ...>"
         )
 
     # 0c. <Resources> exact 35 canonical languages (no duplicates, missing, or extras).

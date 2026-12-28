@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Unified Windows 11 x64 + ARM64 Microsoft Store release workflow (ADR 0016, ADR 0020).
-# Builds isolated x64 (`windows-latest`) and ARM64 (`windows-11-arm`) MSIX slices +
+# Builds isolated x64 (`windows-2025`) and ARM64 (`windows-11-arm`) MSIX slices +
 # deterministic `.appxsym` PDB archives, merges them into a single dual-architecture
 # `.msixbundle` wrapped inside a `.msixupload` submission archive (required from
 # Flight #1 to avoid Store standalone-.msix vs .msixbundle format lock-in), emits
@@ -260,7 +260,7 @@ jobs:
   build-x64:
     name: Build x64 Store Slice & Symbols
     needs: preflight
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 35
     permissions:
       contents: read
@@ -436,7 +436,7 @@ jobs:
   bundle-and-attest:
     name: Assemble Unified .msixbundle / .msixupload & Attest
     needs: [preflight, build-x64, build-arm64]
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
     permissions:
       contents: read

@@ -93,7 +93,7 @@ public sealed record NotificationEventInput(
     string? LocalizedErrorSummary = null);
 
 /// <summary>
-/// Planned background Windows App Notification ready for WinAppSDK 1.8
+/// Planned background Windows App Notification ready for WinAppSDK 2.x
 /// <c>AppNotificationManager.Default.Show</c>.
 /// </summary>
 public sealed record PlannedToastNotification(

@@ -6,7 +6,7 @@ using Microsoft.Windows.AppNotifications;
 namespace TotalDrop.WinUI.Services;
 
 /// <summary>
-/// WinAppSDK 1.8 <see cref="AppNotificationManager"/> runtime service posting
+/// WinAppSDK 2.x <see cref="AppNotificationManager"/> runtime service posting
 /// background-only Windows App Notifications planned by
 /// <see cref="NotificationPlanner"/> and activating the single window on click
 /// (Feature #19, ADR 0016).
@@ -25,7 +25,7 @@ public sealed partial class NotificationService : IDisposable
     /// <summary>
     /// Subscribes <see cref="AppNotificationManager.NotificationInvoked"/>
     /// BEFORE calling <see cref="AppNotificationManager.Register"/> as required
-    /// by Windows App SDK 1.8. Safe no-op in unpackaged or headless environments.
+    /// by Windows App SDK 2.x. Safe no-op in unpackaged or headless environments.
     /// </summary>
     public void Register()
     {

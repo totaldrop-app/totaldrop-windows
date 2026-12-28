@@ -8,8 +8,10 @@ updates:
   # would duplicate review and be overwritten on resync. Security advisories remain
   # covered by CI cargo-deny and Dependabot alerts.
   #
-  # Windows App SDK stays on 1.8: both appxmanifests depend on
-  # Microsoft.WindowsAppRuntime.1.8, so a new minor or major is a manual change.
+  # Windows App SDK stays on 2.x: both appxmanifests depend on
+  # Microsoft.WindowsAppRuntime.2 (SemVer 2.0 major-aligned family), so minor/patch
+  # updates are ABI-compatible while a new major (3.x) is a manual change. Bump
+  # manifest MinVersion manually whenever adopting APIs from a newer 2.x minor.
   - package-ecosystem: nuget
     directories:
       - /ui-winui3-fluent2
@@ -21,7 +23,7 @@ updates:
       default-days: 3
     ignore:
       - dependency-name: "Microsoft.WindowsAppSDK"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+        update-types: ["version-update:semver-major"]
   # Actions are pinned to commit SHAs; Dependabot keeps SHA and version comments current.
   - package-ecosystem: github-actions
     directory: /
