@@ -495,12 +495,40 @@ mod win_com_e2e {
     }
 
     unsafe extern "system" fn mock_array_attrs(
-        _this: *mut c_void,
-        _flags: i32,
-        _mask: u32,
-        _out: *mut u32,
+        this: *mut c_void,
+        flags: i32,
+        mask: u32,
+        out: *mut u32,
     ) -> HRESULT {
-        E_NOTIMPL
+        const SIATTRIBFLAGS_AND: i32 = 0x0000_0001;
+        const SIATTRIBFLAGS_OR: i32 = 0x0000_0002;
+        const SFGAO_FILESYSTEM: u32 = 0x4000_0000;
+        if this.is_null() || out.is_null() {
+            return E_POINTER;
+        }
+        // SAFETY: `this` is a valid `MockShellItemArray` created by test harness.
+        let arr = unsafe { &*this.cast::<MockShellItemArray>() };
+        let combined = if arr.items.is_empty() {
+            0
+        } else if (flags & SIATTRIBFLAGS_OR) != 0 {
+            if arr.items.iter().any(Option::is_some) {
+                SFGAO_FILESYSTEM
+            } else {
+                0
+            }
+        } else if (flags & SIATTRIBFLAGS_AND) != 0 {
+            if arr.items.iter().all(Option::is_some) {
+                SFGAO_FILESYSTEM
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let masked = combined & mask;
+        // SAFETY: `out` is a writable out-pointer.
+        unsafe { *out = masked };
+        if masked == mask { S_OK } else { S_FALSE }
     }
 
     unsafe extern "system" fn mock_array_get_count(this: *mut c_void, pdw: *mut u32) -> HRESULT {

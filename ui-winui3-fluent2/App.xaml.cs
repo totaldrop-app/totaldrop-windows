@@ -145,7 +145,7 @@ public partial class App : Application
             if (OperatingSystem.IsWindows()
                 && !NativeBridge.ProcessIdToSessionId((uint)Environment.ProcessId, out sessionId))
             {
-                sessionId = 0;
+                return false;
             }
 
             string pipeName = $@"LOCAL\app.totaldrop.TotalDrop.v1.{sessionId}";

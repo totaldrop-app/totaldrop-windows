@@ -525,7 +525,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         uint sessionId = 0;
         if (OperatingSystem.IsWindows() && !NativeBridge.ProcessIdToSessionId(pid, out sessionId))
         {
-            sessionId = 0;
+            return;
         }
 
         _sessionId = sessionId;

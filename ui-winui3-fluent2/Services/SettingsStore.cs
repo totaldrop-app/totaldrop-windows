@@ -251,7 +251,7 @@ public sealed partial class SettingsStore
             else
             {
                 string stunTrimmed = parsed.StunServer.Trim(' ');
-                stun = !ContainsDisallowedControlOrBidi(stunTrimmed)
+                stun = stunTrimmed.Length == 0 || IsValidStunServer(stunTrimmed)
                     ? stunTrimmed
                     : defaults.StunServer;
             }
@@ -360,6 +360,12 @@ public sealed partial class SettingsStore
     /// </summary>
     public bool TrySaveAtomic(BridgeNetworkConfigDto config)
     {
+        string stunCandidate = config.StunServer ?? string.Empty;
+        if (stunCandidate.Length > 0 && !IsValidStunServer(stunCandidate))
+        {
+            return false;
+        }
+
         lock (_sync)
         {
             return TrySaveAtomicLocked(config, _windowBounds);
@@ -765,6 +771,81 @@ public sealed partial class SettingsStore
             // Design-time fallback when totaldrop_windows_ffi.dll is unavailable.
             return HasBasicWebSocketScheme(candidate);
         }
+    }
+
+    internal static bool IsValidStunServer(string candidate)
+    {
+        if (string.IsNullOrEmpty(candidate)
+            || candidate.Length > 255
+            || ContainsDisallowedControlOrBidi(candidate)
+            || candidate.Contains("://", StringComparison.Ordinal)
+            || candidate.Contains('/')
+            || candidate.Contains('\\')
+            || candidate.Contains('@')
+            || candidate.Contains('%'))
+        {
+            return false;
+        }
+
+        foreach (char ch in candidate)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                return false;
+            }
+        }
+
+        string host;
+        string portText;
+        if (candidate.StartsWith('['))
+        {
+            int closeBracket = candidate.IndexOf(']');
+            if (closeBracket <= 1
+                || closeBracket + 1 >= candidate.Length
+                || candidate[closeBracket + 1] != ':')
+            {
+                return false;
+            }
+
+            host = candidate[1..closeBracket];
+            portText = candidate[(closeBracket + 2)..];
+            if (!System.Net.IPAddress.TryParse(host, out System.Net.IPAddress? ipv6)
+                || ipv6.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            int colon = candidate.IndexOf(':');
+            if (colon <= 0 || colon != candidate.LastIndexOf(':'))
+            {
+                return false;
+            }
+
+            host = candidate[..colon];
+            portText = candidate[(colon + 1)..];
+            if (host.Length == 0
+                || host.StartsWith('.')
+                || host.EndsWith('.')
+                || host.Contains("..", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            foreach (char ch in host)
+            {
+                if (!char.IsAsciiLetterOrDigit(ch) && ch != '.' && ch != '-')
+                {
+                    return false;
+                }
+            }
+        }
+
+        return portText.Length is >= 1 and <= 5
+            && portText.All(char.IsAsciiDigit)
+            && int.TryParse(portText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port)
+            && port is >= 1 and <= 65535;
     }
 
     internal static bool HasBasicWebSocketScheme(string candidate)

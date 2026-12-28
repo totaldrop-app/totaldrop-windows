@@ -701,6 +701,32 @@ unsafe extern "system" fn cmd_get_canonical_name(
     })
 }
 
+const SIATTRIBFLAGS_OR: i32 = 0x0000_0002;
+const SFGAO_FILESYSTEM: u32 = 0x4000_0000;
+
+fn selection_has_filesystem_item(psi_item_array: *mut IShellItemArray) -> bool {
+    if psi_item_array.is_null() {
+        return false;
+    }
+    // SAFETY: Caller verified `psi_item_array` is non-null; `vtbl` points to a
+    // valid COM `IShellItemArrayVtbl`.
+    let vtbl = unsafe { (*psi_item_array).vtbl };
+    if vtbl.is_null() {
+        return false;
+    }
+    let mut attribs: u32 = 0;
+    // SAFETY: Invokes `IShellItemArray::GetAttributes` (slot 6) with a valid out-pointer.
+    let hr = unsafe {
+        ((*vtbl).get_attributes)(
+            psi_item_array.cast(),
+            SIATTRIBFLAGS_OR,
+            SFGAO_FILESYSTEM,
+            &mut attribs,
+        )
+    };
+    hr >= 0 && (attribs & SFGAO_FILESYSTEM) != 0
+}
+
 unsafe extern "system" fn cmd_get_state(
     _this: *mut c_void,
     psi_item_array: *mut IShellItemArray,
@@ -712,7 +738,7 @@ unsafe extern "system" fn cmd_get_state(
             return E_POINTER;
         }
         let state = match read_shell_item_count(psi_item_array) {
-            Ok(count) if count > 0 => ECS_ENABLED,
+            Ok(count) if count > 0 && selection_has_filesystem_item(psi_item_array) => ECS_ENABLED,
             _ => ECS_HIDDEN,
         };
         // SAFETY: Caller passed a valid writable `p_cmd_state` out-pointer.
@@ -1421,6 +1447,7 @@ mod tests {
         // First #[repr(C)] field: COM interface vtable pointer read through raw ABI pointers.
         _vtbl: *const IShellItemArrayVtbl,
         count: u32,
+        attribs: u32,
     }
 
     static MOCK_ARRAY_VTBL: IShellItemArrayVtbl = IShellItemArrayVtbl {
@@ -1487,12 +1514,20 @@ mod tests {
     }
 
     unsafe extern "system" fn mock_get_attributes(
-        _this: *mut c_void,
+        this: *mut c_void,
         _flags: i32,
-        _mask: u32,
-        _attribs: *mut u32,
+        mask: u32,
+        attribs: *mut u32,
     ) -> HRESULT {
-        E_NOTIMPL
+        if this.is_null() || attribs.is_null() {
+            return E_POINTER;
+        }
+        // SAFETY: `this` is a valid `MockShellItemArray` created by test code.
+        let mock = unsafe { &*this.cast::<MockShellItemArray>() };
+        let masked = mock.attribs & mask;
+        // SAFETY: `attribs` is a valid writable out-pointer.
+        unsafe { *attribs = masked };
+        if masked == mask { S_OK } else { S_FALSE }
     }
 
     unsafe extern "system" fn mock_get_count(this: *mut c_void, pdw: *mut u32) -> HRESULT {
@@ -1711,6 +1746,7 @@ mod tests {
         let mut mock_one = MockShellItemArray {
             _vtbl: &MOCK_ARRAY_VTBL,
             count: 1,
+            attribs: SFGAO_FILESYSTEM,
         };
         // SAFETY: `mock_one` is a valid mock `IShellItemArray`.
         let hr_state_one = unsafe {
@@ -1718,6 +1754,19 @@ mod tests {
         };
         assert_eq!(hr_state_one, S_OK);
         assert_eq!(state, ECS_ENABLED);
+
+        // Virtual-only non-filesystem selection must return ECS_HIDDEN (FS-5).
+        let mut mock_virtual = MockShellItemArray {
+            _vtbl: &MOCK_ARRAY_VTBL,
+            count: 1,
+            attribs: 0,
+        };
+        // SAFETY: `mock_virtual` is a valid mock `IShellItemArray`.
+        let hr_state_virtual = unsafe {
+            (cmd_vtbl.get_state)(cmd1, ptr::from_mut(&mut mock_virtual).cast(), 0, &mut state)
+        };
+        assert_eq!(hr_state_virtual, S_OK);
+        assert_eq!(state, ECS_HIDDEN);
 
         // Invoke: null -> E_INVALIDARG, 10,001 items -> 0x8007006F.
         // SAFETY: Null selection array contract check.
@@ -1727,6 +1776,7 @@ mod tests {
         let mut mock_overflow = MockShellItemArray {
             _vtbl: &MOCK_ARRAY_VTBL,
             count: 10_001,
+            attribs: SFGAO_FILESYSTEM,
         };
         // SAFETY: `mock_overflow` tests immediate 10,001 cap rejection.
         let hr_overflow = unsafe {

@@ -111,10 +111,22 @@ function Assert-NoControlOrBidiChars {
         [string]$Label
     )
 
-    foreach ($ch in $Value.ToCharArray()) {
-        $cp = [int][char]$ch
-        if ($cp -lt 0x20 -or $cp -eq 0x7F -or ($cp -ge 0x80 -and $cp -le 0x9F) -or ($cp -ge 0x202A -and $cp -le 0x202E) -or ($cp -ge 0x2066 -and $cp -le 0x2069) -or $cp -eq 0x061C) {
-            throw "Invalid ${Label}: contains forbidden control or Bidi override character U+$($cp.ToString('X4'))."
+    foreach ($rune in $Value.EnumerateRunes()) {
+        $cp = $rune.Value
+        if (
+            $cp -lt 0x20 -or
+            $cp -eq 0x7F -or
+            ($cp -ge 0x80 -and $cp -le 0x9F) -or
+            $cp -eq 0x00AD -or
+            $cp -eq 0x061C -or
+            ($cp -ge 0x200B -and $cp -le 0x200F) -or
+            ($cp -ge 0x202A -and $cp -le 0x202E) -or
+            $cp -eq 0x2060 -or
+            ($cp -ge 0x2066 -and $cp -le 0x2069) -or
+            $cp -eq 0xFEFF -or
+            ($cp -ge 0xE0000 -and $cp -le 0xE007F)
+        ) {
+            throw "Invalid ${Label}: contains forbidden control, Bidi, or invisible format character U+$($cp.ToString('X4'))."
         }
     }
 }

@@ -44,18 +44,14 @@ if [ "${1:-}" = "--package-staged" ]; then
   fi
   mkdir -p "$OUT_DIR"
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$STAGE_IN" "$SOURCE_DATE_EPOCH" <<'PY'
-import os, sys
-from pathlib import Path
-root = Path(sys.argv[1])
-epoch = max(315532800, min(int(sys.argv[2]), 4354819199))
-for p in sorted(root.rglob("*")):
-    if p.is_symlink():
-        raise SystemExit(f"error: refusing symlink in MSIX staging directory: {p}")
-    os.utime(p, (epoch, epoch))
-PY
+    PY_BIN="python3"
   elif command -v python >/dev/null 2>&1; then
-    python - "$STAGE_IN" "$SOURCE_DATE_EPOCH" <<'PY'
+    PY_BIN="python"
+  else
+    echo "error: python3 or python is required to enforce symlink rejection and SOURCE_DATE_EPOCH" >&2
+    exit 1
+  fi
+  "$PY_BIN" - "$STAGE_IN" "$SOURCE_DATE_EPOCH" <<'PY'
 import os, sys
 from pathlib import Path
 root = Path(sys.argv[1])
@@ -65,7 +61,6 @@ for p in sorted(root.rglob("*")):
         raise SystemExit(f"error: refusing symlink in MSIX staging directory: {p}")
     os.utime(p, (epoch, epoch))
 PY
-  fi
   WIN_STAGE_IN="$STAGE_IN"
   WIN_OUT_MSIX="$OUT_DIR/$ARTIFACT_NAME"
   if command -v cygpath >/dev/null 2>&1; then

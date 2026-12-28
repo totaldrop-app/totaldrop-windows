@@ -21,7 +21,7 @@ Starting in Windows 11 (Build 22000+), legacy registry-only `IContextMenu` handl
 
 ### 2.1 Why C# Native AOT Is Not Loaded into `explorer.exe`
 
-Per ADR 0016, `totaldrop-winui.exe` uses C# 14 with `.NET 10 Native AOT` calling `totaldrop_windows_ffi.dll`, whereas `totaldrop_explorer_ext.dll` is a tiny, zero-runtime pure-Rust COM `cdylib` (`crates/totaldrop-explorer-ext`, built directly on locked `windows-sys 0.61.2` + explicit `#[repr(C)]` COM vtables + `totaldrop-windows-bridge`, with static CRT `+crt-static` and embedded Köşe icon resource ID `101`):
+Per ADR 0016 and ADR 0030, `totaldrop-winui.exe` uses C# 14 with `.NET 10 Native AOT` calling `totaldrop_windows_ffi.dll`, whereas `totaldrop_explorer_ext.dll` is a tiny, zero-runtime pure-Rust COM `cdylib` (`crates/totaldrop-explorer-ext`, built directly on locked `windows-sys 0.61.2` + explicit `#[repr(C)]` COM vtables + `totaldrop-windows-bridge`, with static CRT `+crt-static` and embedded Beam Drop dual-theme icon resources `101` Light / `102` Dark):
 
 - An in-proc shell extension is mapped into `explorer.exe` (or its COM surrogate `dllhost.exe`) whenever the user right-clicks a file.
 - A managed `.NET Native AOT` DLL embeds its own GC, thread pool, and static runtime state that **cannot safely unload** when `explorer.exe` calls `DllCanUnloadNow()` + `FreeLibrary()`.
@@ -90,4 +90,4 @@ When `IExplorerCommand::Invoke(IShellItemArray *psiItemArray, IBindCtx *)` fires
    - **Warm window already listening:** streams a 4-byte little-endian length-prefixed schema-v1 `ActivationEnvelope` frame over `\\.\pipe\LOCAL\app.totaldrop.TotalDrop.v1.<SessionId>` directly into the primary window's Rust `WinUiWindowRouter`.
    - **Cold start (`plan_explorer_invocation`):** uses direct `CreateProcessW(lpApplicationName = "...\\totaldrop-winui.exe", lpCommandLine = "... --explorer-send -- ...")` with `CommandLineToArgvW`-exact escaping (`<= 30,000` UTF-16 code units, **never** `cmd.exe` or `ShellExecute`), or upgrades oversized selections to `--ipc-await` + Named Pipe IPC.
 5. `IExplorerCommand::GetTitle` queries `GetThreadPreferredUILanguages` (with user/system MUI fallback) and resolves **"Send with TotalDrop"** across all **35 supported TotalDrop languages** via `totaldrop_windows_bridge::l10n::explorer_send_verb`.
-6. `IExplorerCommand::GetIcon` returns `<totaldrop_explorer_ext.dll>,-101`, referencing the Köşe `TotalDrop.ico` icon embedded as Win32 `RT_GROUP_ICON` resource ID `101` via `crates/totaldrop-explorer-ext/resources/explorer_ext.rc`.
+6. `IExplorerCommand::GetIcon` returns `<totaldrop_explorer_ext.dll>,-101` (Light theme) or `<totaldrop_explorer_ext.dll>,-102` (Dark theme), referencing the Beam Drop dual-theme `TotalDrop-Light.ico` / `TotalDrop-Dark.ico` icons embedded as Win32 `RT_GROUP_ICON` resource IDs `101` and `102` via `crates/totaldrop-explorer-ext/resources/explorer_ext.rc`.

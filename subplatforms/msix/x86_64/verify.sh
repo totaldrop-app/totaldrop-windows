@@ -26,7 +26,19 @@ ART_DIR="${1:?usage: verify.sh [--check-recipe | <artifact-dir>]}"
 MSIX_PATH="$ART_DIR/$ARTIFACT_NAME"
 [ -f "$MSIX_PATH" ] || { echo "missing artifact $MSIX_PATH" >&2; exit 1; }
 [ -s "$MSIX_PATH" ] || { echo "empty artifact $MSIX_PATH" >&2; exit 1; }
-[ -f "$ART_DIR/SHA256SUMS" ] || { echo "missing $ART_DIR/SHA256SUMS" >&2; exit 1; }
+[ -s "$ART_DIR/SHA256SUMS" ] || { echo "missing or empty $ART_DIR/SHA256SUMS" >&2; exit 1; }
+if tr -d '\r' <"$ART_DIR/SHA256SUMS" | grep -Eqv '^[0-9a-f]{64} [ *][^/\\[:space:]]+$'; then
+  echo "invalid entry in $ART_DIR/SHA256SUMS" >&2
+  exit 1
+fi
+if tr -d '\r' <"$ART_DIR/SHA256SUMS" | grep -Eq '\.\.'; then
+  echo "traversal sequence in $ART_DIR/SHA256SUMS" >&2
+  exit 1
+fi
+if ! tr -d '\r' <"$ART_DIR/SHA256SUMS" | awk '{print substr($0, 67)}' | grep -Fxq "$ARTIFACT_NAME"; then
+  echo "SHA256SUMS missing expected artifact $ARTIFACT_NAME" >&2
+  exit 1
+fi
 (cd "$ART_DIR" && sha256sum -c SHA256SUMS)
 
 resolve_python() {

@@ -23,7 +23,7 @@
 //!   [`RouterDecision::RejectBusy`] with a localized `InfoBar` banner rather
 //!   than clobbering the running session.
 //! - Outbound state transitions, regional floor-rounded progress updates
-//!   (`#483`), localized errors, and `Kose` mark animation states serialize as
+//!   (`#483`), localized errors, and `Beam Drop` mark animation states serialize as
 //!   newline-delimited JSON ([`WinUiBridgeMessage`]) for `.NET Native AOT`
 //!   `MainWindow` consumption without runtime reflection.
 
@@ -96,7 +96,7 @@ impl WindowsActivityState {
     }
 
     /// Returns `true` while transfer payload bytes are actively streaming
-    /// (`Transferring`), which drives the `Kose` mark rotation when Windows
+    /// (`Transferring`), which drives the `Beam Drop` mark rotation when Windows
     /// animations are enabled.
     #[must_use]
     pub const fn is_transferring(&self) -> bool {
@@ -742,7 +742,7 @@ impl WinUiWindowRouter {
     }
 
     /// Resets [`Self::activity`] to [`WindowsActivityState::Idle`], stops the
-    /// `Kose` mark animation, and queues a localized
+    /// `Beam Drop` mark animation, and queues a localized
     /// [`WinUiBridgeMessage::TransferFailed`] snapshot.
     ///
     /// Infers the transfer role (`is_sender`) from the active state prior to
@@ -756,7 +756,7 @@ impl WinUiWindowRouter {
     }
 
     /// Resets [`Self::activity`] to [`WindowsActivityState::Idle`], stops the
-    /// `Kose` mark animation, and queues a localized
+    /// `Beam Drop` mark animation, and queues a localized
     /// [`WinUiBridgeMessage::TransferFailed`] snapshot using an explicit
     /// `is_sender` role for `errorCodeExpired` vs `errorCodeNotInUse`.
     pub fn on_core_error_for_role(
