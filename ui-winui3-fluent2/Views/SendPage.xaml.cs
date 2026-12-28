@@ -254,23 +254,23 @@ public sealed partial class SendPage : Page
 
     private async void OnAddFilesAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        args.Handled = true;
         if (ViewModel.IsWindowBusyQuery?.Invoke() == true || !IsLoaded || s_isPickerOpen || ViewModel.Phase != SendPhase.Idle)
         {
             return;
         }
 
+        args.Handled = true;
         await AddFromPickerAsync(pickFolder: false);
     }
 
     private async void OnAddFolderAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        args.Handled = true;
         if (ViewModel.IsWindowBusyQuery?.Invoke() == true || !IsLoaded || s_isPickerOpen || ViewModel.Phase != SendPhase.Idle)
         {
             return;
         }
 
+        args.Handled = true;
         await AddFromPickerAsync(pickFolder: true);
     }
 

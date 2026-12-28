@@ -2671,7 +2671,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             }
             catch (Exception)
             {
-                // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN) or WinRT clipboard failures.
+                // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN) or WinRT clipboard failures
+                // without clearing or switching the current Send state.
+                return;
             }
 
             if (_isClosed || IsWindowBusy())
