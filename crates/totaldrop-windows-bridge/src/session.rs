@@ -172,6 +172,7 @@ impl BridgeNetworkConfig {
             stun: self.stun_server.trim().to_owned(),
             relay_only: self.privacy_relay_only,
             gateway: totaldrop_core::portmap::Gateway::Auto,
+            network_change: None,
         }
     }
 }
@@ -303,7 +304,9 @@ impl LocalizedTransferError {
             match err {
                 CoreError::WrongCode => ("wrong_code", "errorWrongCode"),
                 CoreError::PeerLeft => ("peer_left", "errorPeerLeft"),
-                CoreError::Rendezvous(_) => ("server", "errorServer"),
+                CoreError::Rendezvous(_) | CoreError::RendezvousTimeout => {
+                    ("server", "errorServer")
+                }
                 CoreError::Connect(_) => ("connect", "errorConnect"),
                 CoreError::Protocol(_) => ("protocol", "errorOther"),
                 CoreError::InvalidOffer(_) => ("invalid_offer", "errorInvalidOffer"),
@@ -312,6 +315,9 @@ impl LocalizedTransferError {
                 CoreError::Stopped => ("stopped", "errorStopped"),
                 CoreError::Io(_) => ("storage", "errorStorage"),
                 CoreError::Code(_) => ("invalid_code", "errorInvalidCode"),
+                CoreError::RelayLimitExceeded { .. } => {
+                    ("relay_limit_exceeded", "errorRelayLimitExceeded")
+                }
                 CoreError::Random => ("internal", "errorOther"),
             }
         };

@@ -165,6 +165,10 @@
     <value>Trop de tentatives rapprochées ; patientez un instant puis réessayez.</value>
     <comment>The rendezvous server refused because this address sent too many requests. Same text as cliErrRateLimited</comment>
   </data>
+  <data name="errorRelayLimitExceeded" xml:space="preserve">
+    <value>Ce transfert dépasse la limite de taille du relais hébergé. Désactivez le mode confidentialité pour un transfert direct ou utilisez un relais auto-hébergé.</value>
+    <comment>Error shown when a transfer requires the hosted relay (e.g. privacy mode or no direct path) and exceeds the hosted relay size limit (ADR 0027)</comment>
+  </data>
   <data name="errorServer" xml:space="preserve">
     <value>Impossible de joindre le serveur TotalDrop. Vérifiez votre connexion Internet.</value>
   </data>
@@ -240,6 +244,26 @@
   <data name="openFolder" xml:space="preserve">
     <value>Ouvrir le dossier</value>
   </data>
+  <data name="openLink" xml:space="preserve">
+    <value>Ouvrir le lien</value>
+    <comment>Receive result: button shown when the received text is a single web link (#53)</comment>
+  </data>
+  <data name="openLinkBody" xml:space="preserve">
+    <value>L'adresse ci-dessous s'ouvrira dans votre navigateur.</value>
+    <comment>Confirmation dialog explanation above the full URL before opening a received link (#53)</comment>
+  </data>
+  <data name="openLinkConfirm" xml:space="preserve">
+    <value>Ouvrir</value>
+    <comment>Confirmation dialog button that opens the shown URL in the browser (#53)</comment>
+  </data>
+  <data name="openLinkFailed" xml:space="preserve">
+    <value>Aucune application sur cet appareil n'a pu ouvrir le lien.</value>
+    <comment>Shown when no browser or app handles opening the received web link (#53)</comment>
+  </data>
+  <data name="openLinkTitle" xml:space="preserve">
+    <value>Ouvrir ce lien ?</value>
+    <comment>Confirmation dialog heading shown with the full URL before opening a received link (#53)</comment>
+  </data>
   <data name="otherPackageFlatpak" xml:space="preserve">
     <value>TotalDrop est déjà ouvert depuis le Flatpak : cette fenêtre a été ramenée au premier plan. Utilisez un seul paquet à la fois : quittez cette fenêtre pour ouvrir celui-ci.</value>
     <comment>Linux desktop notification when TotalDrop is started from the distribution package while the Flatpak window is already open; that window comes forward instead (#351)</comment>
@@ -313,6 +337,10 @@
   </data>
   <data name="receiveDone" xml:space="preserve">
     <value>Reçu et vérifié</value>
+  </data>
+  <data name="receiveFilenameHidden" xml:space="preserve">
+    <value>Un nom de fichier contient des caractères cachés, affichés sous la forme U+…. Vérifiez-le attentivement avant d’accepter.</value>
+    <comment>Incoming file offer warning: a peer-supplied file name holds invisible control or direction characters, shown by their code as &lt;U+202E&gt;; keep U+… as it is</comment>
   </data>
   <data name="receiveFromImage" xml:space="preserve">
     <value>Lire un QR code depuis une image</value>
@@ -392,6 +420,10 @@
     <value>Le presse-papiers ne contient pas de texte.</value>
     <comment>Send screen: shown when Send clipboard finds no text on the clipboard</comment>
   </data>
+  <data name="sendClipboardFilesKept" xml:space="preserve">
+    <value>Les fichiers déjà sélectionnés sont conservés ; le presse-papiers n’a pas été utilisé.</value>
+    <comment>Send screen: Send clipboard was chosen while files were already selected, so the clipboard was not pasted</comment>
+  </data>
   <data name="sendClipboardKept" xml:space="preserve">
     <value>Le texte déjà saisi est conservé ; le presse-papiers n’a pas été utilisé.</value>
     <comment>Send screen: Send clipboard was chosen while the text box already held typed text, so the clipboard was not pasted</comment>
@@ -428,6 +460,10 @@
   </data>
   <data name="sendEmptyHint" xml:space="preserve">
     <value>Ajoutez les fichiers à envoyer. Le destinataire reçoit exactement ceux-ci, rien d'autre.</value>
+  </data>
+  <data name="sendFlatpakUnreadable" xml:space="preserve">
+    <value>Impossible de lire certains éléments depuis le Flatpak. Choisissez-les avec Ajouter des fichiers, ou fermez cette fenêtre et réessayez.</value>
+    <comment>Linux: shown on the Send screen when another launch hands over a path on the computer that the Flatpak window cannot read (#357). Add files is the sendAddFiles button on the same screen, which opens the file chooser; keep Flatpak as it is</comment>
   </data>
   <data name="sendPreparing" xml:space="preserve">
     <value>Préparation de vos fichiers…</value>
@@ -538,6 +574,30 @@
   <data name="settingsServerReset" xml:space="preserve">
     <value>Utiliser le serveur par défaut</value>
   </data>
+  <data name="settingsShortcut" xml:space="preserve">
+    <value>Raccourci clavier</value>
+    <comment>Linux Settings: heading of the section for the desktop-wide Send clipboard keyboard shortcut (#54)</comment>
+  </data>
+  <data name="settingsShortcutBody" xml:space="preserve">
+    <value>Ouvrez TotalDrop de n'importe où avec le texte du presse-papiers prêt à être envoyé. Rien n'est envoyé tant que vous ne créez pas de code.</value>
+    <comment>Linux Settings: explains what the Send clipboard keyboard shortcut does and that nothing is sent automatically (#54)</comment>
+  </data>
+  <data name="settingsShortcutChange" xml:space="preserve">
+    <value>Modifier le raccourci</value>
+    <comment>Linux Settings: button that opens the desktop's shortcut dialog when a key combination is already assigned (#54)</comment>
+  </data>
+  <data name="settingsShortcutManual" xml:space="preserve">
+    <value>Ce bureau ne configure pas les raccourcis d'application d'ici. Associez une touche dans les paramètres de votre bureau ou gestionnaire de fenêtres à :</value>
+    <comment>Linux Settings: shown above the command to bind by hand when the desktop has no GlobalShortcuts portal (#54)</comment>
+  </data>
+  <data name="settingsShortcutSet" xml:space="preserve">
+    <value>Définir un raccourci</value>
+    <comment>Linux Settings: button that opens the desktop's shortcut dialog to assign a key combination (#54)</comment>
+  </data>
+  <data name="settingsShortcutUnset" xml:space="preserve">
+    <value>Non défini</value>
+    <comment>Linux Settings: shown next to Send clipboard when no key combination is assigned yet (#54)</comment>
+  </data>
   <data name="settingsVersion" xml:space="preserve">
     <value>Version {version}</value>
   </data>
@@ -593,9 +653,17 @@
     <value>Un transfert est encore en cours. Attendez qu’il se termine ou arrêtez-le, puis partagez à nouveau.</value>
     <comment>Android: shown when files are shared to TotalDrop while a send or receive is still running; the shared files are not added</comment>
   </data>
+  <data name="shareOpenAppManually" xml:space="preserve">
+    <value>Ouvrez TotalDrop pour continuer l’envoi de vos éléments partagés.</value>
+    <comment>iOS Share Extension fallback message shown after staging shared items when the main app cannot be opened automatically</comment>
+  </data>
   <data name="shareSkipped" xml:space="preserve">
     <value>{count, plural, one{{count} élément partagé n'a pas pu être lu et a été ignoré.} many{{count} d'éléments partagés n'ont pas pu être lus et ont été ignorés.} other{{count} éléments partagés n'ont pas pu être lus et ont été ignorés.}}</value>
     <comment>Android: shown when some of the items another app shared to TotalDrop could not be read (no read permission, or the app's own files) and were left out; the rest were added</comment>
+  </data>
+  <data name="shareText" xml:space="preserve">
+    <value>Partager le texte</value>
+    <comment>Receive result: button that shares the received text through the system share sheet (#53)</comment>
   </data>
   <data name="sizeBytes" xml:space="preserve">
     <value>{value} o</value>
