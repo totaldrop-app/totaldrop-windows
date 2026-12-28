@@ -51,7 +51,7 @@ pub(crate) fn parse_ip_forward_table_words(
     filled_len: usize,
 ) -> Option<Vec<(u32, u32, u32, u32)>> {
     let max_bytes = words.len().checked_mul(4)?;
-    if filled_len < HEADER_BYTES || filled_len > max_bytes {
+    if !(HEADER_BYTES..=max_bytes).contains(&filled_len) {
         return None;
     }
     let count = usize::try_from(*words.first()?).ok()?;
@@ -94,7 +94,7 @@ pub(crate) fn discover_windows_default_ipv4_gateway() -> Option<Ipv4Addr> {
 
     for _ in 0..3 {
         let alloc_len = usize::try_from(size).ok()?;
-        if alloc_len < HEADER_BYTES || alloc_len > MAX_TABLE_BYTES {
+        if !(HEADER_BYTES..=MAX_TABLE_BYTES).contains(&alloc_len) {
             return None;
         }
         // Allocate aligned u32 storage matching `MIB_IPFORWARDTABLE` alignment.

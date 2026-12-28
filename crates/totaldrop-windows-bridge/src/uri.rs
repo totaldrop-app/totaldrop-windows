@@ -168,14 +168,128 @@ fn is_invisible_format_char(ch: char) -> bool {
         .any(|(start, end)| (*start..=*end).contains(&cp))
 }
 
-fn collect_bounded_code_tokens(input: &str) -> String {
-    const MAX_TOKENS: usize = 5;
-    const MAX_TOKEN_CHARS: usize = 256;
+fn normalize_ascii_digit(ch: char) -> char {
+    match ch {
+        '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}' => {
+            char::from_digit(u32::from(ch) & 0xF, 10).unwrap_or(ch)
+        }
+        _ => ch,
+    }
+}
 
-    let mut out = String::with_capacity(256);
-    let mut token_count: usize = 0;
-    let mut current_token_chars: usize = 0;
+fn lookup_word_index(token: &str) -> Result<u16, CodeError> {
+    match TransferCode::parse(&format!("1-{token}-harbor")) {
+        Ok(code) => code
+            .canonical()
+            .split('-')
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .ok_or_else(|| CodeError::UnknownWord(token.to_owned())),
+        Err(CodeError::UnknownWord(bad)) => Err(CodeError::UnknownWord(bad)),
+        Err(_) => Err(CodeError::UnknownWord(token.to_owned())),
+    }
+}
+
+struct OversizedTokenState {
+    preview: String,
+    preview_chars: usize,
+    truncated: bool,
+    all_digits: bool,
+    has_any_digit: bool,
+    sig_digits: String,
+}
+
+impl OversizedTokenState {
+    const MAX_PREVIEW_CHARS: usize = 256;
+    const MAX_SIG_DIGITS: usize = 11;
+
+    fn new() -> Self {
+        Self {
+            preview: String::with_capacity(Self::MAX_PREVIEW_CHARS),
+            preview_chars: 0,
+            truncated: false,
+            all_digits: true,
+            has_any_digit: false,
+            sig_digits: String::with_capacity(Self::MAX_SIG_DIGITS),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.preview.clear();
+        self.preview_chars = 0;
+        self.truncated = false;
+        self.all_digits = true;
+        self.has_any_digit = false;
+        self.sig_digits.clear();
+    }
+
+    fn push(&mut self, raw: char) {
+        let ch = normalize_ascii_digit(raw);
+        if self.preview_chars < Self::MAX_PREVIEW_CHARS {
+            for lower in ch.to_lowercase() {
+                if self.preview_chars < Self::MAX_PREVIEW_CHARS {
+                    self.preview.push(lower);
+                    self.preview_chars = self.preview_chars.saturating_add(1);
+                } else {
+                    self.truncated = true;
+                    break;
+                }
+            }
+        } else {
+            self.truncated = true;
+        }
+        if ch.is_ascii_digit() {
+            self.has_any_digit = true;
+            if (!self.sig_digits.is_empty() || ch != '0')
+                && self.sig_digits.len() < Self::MAX_SIG_DIGITS
+            {
+                self.sig_digits.push(ch);
+            }
+        } else {
+            self.all_digits = false;
+        }
+    }
+
+    fn parse_nameplate(&self) -> Result<u32, CodeError> {
+        if !self.all_digits || !self.has_any_digit || self.sig_digits.is_empty() {
+            return Err(CodeError::BadNameplate);
+        }
+        self.sig_digits
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or(CodeError::BadNameplate)
+    }
+
+    fn parse_word(&self) -> Result<u16, CodeError> {
+        if self.all_digits && self.has_any_digit {
+            let num = if self.sig_digits.is_empty() {
+                Some(0u16)
+            } else if self.sig_digits.len() <= 4 {
+                self.sig_digits.parse::<u16>().ok().filter(|i| *i < 2048)
+            } else {
+                None
+            };
+            return num.ok_or_else(|| CodeError::UnknownWord(self.preview.clone()));
+        }
+        if self.truncated {
+            return Err(CodeError::UnknownWord(self.preview.clone()));
+        }
+        lookup_word_index(&self.preview)
+    }
+}
+
+/// Parses an oversized (`> MAX_LINK_BYTES`) plain code with O(1) heap storage:
+/// leading zeros on numeric tokens are folded without truncation, oversized
+/// nameplates/words are rejected rather than truncated to a different mailbox,
+/// and all trailing tokens are validated so `UnknownWord` wins over
+/// `WrongWordCount` just like [`TransferCode::parse`].
+fn parse_bounded_oversized_input(input: &str) -> Result<TransferCode, CodeError> {
+    let mut nameplate: Option<u32> = None;
+    let mut words: Vec<u16> = Vec::with_capacity(3);
+    let mut word_count: usize = 0;
     let mut in_token = false;
+    let mut tok = OversizedTokenState::new();
 
     for ch in input.chars() {
         if is_invisible_format_char(ch) {
@@ -183,30 +297,46 @@ fn collect_bounded_code_tokens(input: &str) -> String {
         }
         if ch == '-' || ch.is_whitespace() {
             if in_token {
-                in_token = false;
-                current_token_chars = 0;
-                if token_count >= MAX_TOKENS {
-                    break;
+                if nameplate.is_none() {
+                    nameplate = Some(tok.parse_nameplate()?);
+                } else {
+                    let idx = tok.parse_word()?;
+                    if words.len() < 3 {
+                        words.push(idx);
+                    }
+                    word_count = word_count.saturating_add(1);
                 }
+                tok.clear();
+                in_token = false;
             }
             continue;
         }
-        if !in_token {
-            if token_count >= MAX_TOKENS {
-                break;
+        in_token = true;
+        tok.push(ch);
+    }
+
+    if in_token {
+        if nameplate.is_none() {
+            nameplate = Some(tok.parse_nameplate()?);
+        } else {
+            let idx = tok.parse_word()?;
+            if words.len() < 3 {
+                words.push(idx);
             }
-            if token_count > 0 {
-                out.push('-');
-            }
-            in_token = true;
-            token_count = token_count.saturating_add(1);
-        }
-        if current_token_chars < MAX_TOKEN_CHARS {
-            out.push(ch);
-            current_token_chars = current_token_chars.saturating_add(1);
+            word_count = word_count.saturating_add(1);
         }
     }
-    out
+
+    let Some(np) = nameplate else {
+        return Err(CodeError::BadNameplate);
+    };
+    if !(2..=3).contains(&word_count) {
+        return Err(CodeError::WrongWordCount);
+    }
+    let joined = words
+        .iter()
+        .fold(np.to_string(), |acc, idx| format!("{acc}-{idx}"));
+    TransferCode::parse(&joined)
 }
 
 impl ValidatedCode {
@@ -317,8 +447,7 @@ impl ValidatedCode {
         if has_activation_scheme_prefix(&head) {
             return Err(UriValidationError::InvalidActivationLink);
         }
-        let bounded = collect_bounded_code_tokens(input);
-        let code = TransferCode::parse(&bounded)?;
+        let code = parse_bounded_oversized_input(input)?;
         Ok(Self::from_proto(&code))
     }
 
@@ -551,5 +680,35 @@ mod tests {
         assert!(!dbg.contains("harbor"), "Debug leaked word: {dbg}");
         assert!(!dbg.contains("rocket"), "Debug leaked word: {dbg}");
         assert!(dbg.contains("[REDACTED]"), "Debug missing redaction: {dbg}");
+    }
+
+    #[test]
+    fn oversized_plain_code_preserves_numeric_and_error_semantics() {
+        // Leading zeros on nameplate and word index exceeding MAX_LINK_BYTES preserve exact identity.
+        let padded_valid = format!("{}7-{}840-rocket", "0".repeat(1200), "0".repeat(300));
+        let parsed = ValidatedCode::from_user_input(&padded_valid);
+        assert_eq!(
+            parsed.as_ref().map(|c| c.display_english.as_str()),
+            Ok("7-harbor-rocket")
+        );
+
+        // Overflowing nameplate must NOT truncate to a valid prefix mailbox.
+        let overflow_np = format!("1{}-harbor-rocket", "0".repeat(1200));
+        assert_eq!(
+            ValidatedCode::from_user_input(&overflow_np),
+            Err(UriValidationError::BadNameplate)
+        );
+
+        // Unknown word past the 5th token wins over WrongWordCount.
+        let trailing_bad = format!(
+            "{}7-harbor-rocket-harbor-rocket-harbor-notaword",
+            "0".repeat(1100)
+        );
+        assert_eq!(
+            ValidatedCode::from_user_input(&trailing_bad),
+            Err(UriValidationError::UnknownWord {
+                word: "notaword".to_owned(),
+            })
+        );
     }
 }

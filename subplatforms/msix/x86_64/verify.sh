@@ -116,7 +116,18 @@ with zipfile.ZipFile(msix, "r") as zf:
     bad = zf.testzip()
     if bad is not None:
         raise SystemExit(f"error: corrupt ZIP entry {bad}")
-    names = set(zf.namelist())
+    infos = zf.infolist()
+    for info in infos:
+        entry = info.filename
+        if (
+            entry.startswith(("/", "\\"))
+            or ".." in entry.replace("\\", "/").split("/")
+            or (len(entry) >= 2 and entry[1] == ":" and entry[0].isalpha())
+        ):
+            raise SystemExit(f"error: unsafe MSIX ZIP entry path: {entry!r}")
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            raise SystemExit(f"error: refusing symlink entry in MSIX archive: {entry!r}")
+    names = {info.filename for info in infos}
     required = {
         "AppxManifest.xml",
         "AppxBlockMap.xml",

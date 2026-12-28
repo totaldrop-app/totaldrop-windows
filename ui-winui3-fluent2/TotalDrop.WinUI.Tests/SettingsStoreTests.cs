@@ -288,8 +288,11 @@ public sealed class SettingsStoreTests
             Assert.Equal(string.Empty, store.Current.StunServer);
         }
 
-        // 4b. STUN server validation rejects schemes, missing/invalid ports, whitespace, and control/Bidi chars.
+        // 4b. STUN server validation accepts Rust-resolvable host:port forms and rejects schemes, missing/invalid ports, whitespace, and control/Bidi chars.
         Assert.True(SettingsStore.IsValidStunServer("stun.cloudflare.com:3478"));
+        Assert.True(SettingsStore.IsValidStunServer("stun.cloudflare.com.:3478"));
+        Assert.True(SettingsStore.IsValidStunServer("stun.cloudflare.com:03478"));
+        Assert.True(SettingsStore.IsValidStunServer("STUN.CLOUDFLARE.COM:3478"));
         Assert.True(SettingsStore.IsValidStunServer("127.0.0.1:3478"));
         Assert.True(SettingsStore.IsValidStunServer("[2001:db8::1]:3478"));
         foreach (string badStun in new[]
@@ -297,6 +300,7 @@ public sealed class SettingsStoreTests
             "stun://stun.cloudflare.com:3478",
             "stun.cloudflare.com",
             "stun.cloudflare.com:0",
+            "stun.cloudflare.com:00000",
             "stun.cloudflare.com:65536",
             "stun.cloudflare.com:abc",
             "stun.cloudflare.com:3478/extra",
@@ -307,9 +311,20 @@ public sealed class SettingsStoreTests
             "stun\u202E.example:3478",
             "stun%2eexample.com:3478",
             "stun..example.com:3478",
+            ".:3478",
+            "stun.cloudflare.com..:3478",
         })
         {
             Assert.False(SettingsStore.IsValidStunServer(badStun), $"Expected invalid STUN server: {badStun}");
+        }
+
+        using (TempSettingsDir tmpCustomStun = new("tier5-custom-stun"))
+        {
+            File.WriteAllText(
+                Path.Combine(tmpCustomStun.Path, "settings.json"),
+                "{\"stun_server\":\"STUN.custom.example.:03478\"}");
+            SettingsStore store = new(tmpCustomStun.Path);
+            Assert.Equal("STUN.custom.example.:03478", store.Current.StunServer);
         }
 
         using (TempSettingsDir tmpBadStun = new("tier5-bad-stun"))

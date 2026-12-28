@@ -66,6 +66,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _sessionPollTimer;
     private ulong _routerId;
     private uint _sessionId;
+    private bool _sessionResolved;
     private bool _isWindowActive = true;
     private bool _hasUnseenBackgroundFailure;
     private bool _lastLifecycleHadFailure;
@@ -102,6 +103,19 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     public bool AnimationsAllowed => _uiSettings.AnimationsEnabled;
 
     public uint SessionId => _sessionId;
+
+    public bool HasResolvedSession => _sessionResolved;
+
+    public bool HasActiveRouter
+    {
+        get
+        {
+            lock (_routerLock)
+            {
+                return _routerId != 0;
+            }
+        }
+    }
 
     public bool IsClosed => _isClosed;
 
@@ -521,6 +535,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private void InitializeSessionAndRouter()
     {
+        _sessionResolved = false;
         uint pid = (uint)Environment.ProcessId;
         uint sessionId = 0;
         if (OperatingSystem.IsWindows() && !NativeBridge.ProcessIdToSessionId(pid, out sessionId))
@@ -529,6 +544,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         _sessionId = sessionId;
+        _sessionResolved = true;
 
         IReadOnlyList<string> preferredLanguages = GlobalizationPreferences.Languages;
         string joinedTags = string.Join(',', preferredLanguages);

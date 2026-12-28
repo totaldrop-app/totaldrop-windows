@@ -825,15 +825,16 @@ public sealed partial class SettingsStore
 
             host = candidate[..colon];
             portText = candidate[(colon + 1)..];
-            if (host.Length == 0
-                || host.StartsWith('.')
-                || host.EndsWith('.')
-                || host.Contains("..", StringComparison.Ordinal))
+            string normalizedHost = host.EndsWith('.') ? host[..^1] : host;
+            if (normalizedHost.Length == 0
+                || normalizedHost.StartsWith('.')
+                || normalizedHost.EndsWith('.')
+                || normalizedHost.Contains("..", StringComparison.Ordinal))
             {
                 return false;
             }
 
-            foreach (char ch in host)
+            foreach (char ch in normalizedHost)
             {
                 if (!char.IsAsciiLetterOrDigit(ch) && ch != '.' && ch != '-')
                 {
@@ -842,9 +843,14 @@ public sealed partial class SettingsStore
             }
         }
 
-        return portText.Length is >= 1 and <= 5
-            && portText.All(char.IsAsciiDigit)
-            && int.TryParse(portText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port)
+        if (portText.Length == 0 || !portText.All(char.IsAsciiDigit))
+        {
+            return false;
+        }
+
+        string trimmedPort = portText.TrimStart('0');
+        return trimmedPort.Length is >= 1 and <= 5
+            && int.TryParse(trimmedPort, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port)
             && port is >= 1 and <= 65535;
     }
 
