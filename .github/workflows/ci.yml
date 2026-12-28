@@ -25,7 +25,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   PYTHONUTF8: "1"
-  TOTALDROP_SERVERS_SHA: 0136cae55adaa543d2eccc3ee5a6267e784c0ac4
+  TOTALDROP_SERVERS_SHA: bc6ea8cf27785974279622e957756e10aac85886
 
 jobs:
   rust-bridge:
@@ -433,7 +433,12 @@ jobs:
             Write-Host "Using native FFI DLL: $($env:TOTALDROP_FFI_DLL_PATH)"
             Write-Host "Using loopback rendezvous: $($env:TOTALDROP_TEST_RENDEZVOUS_BIN)"
             Write-Host "Using loopback relay: $($env:TOTALDROP_TEST_RELAY_BIN)"
-            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release --blame-hang-timeout 2m --verbosity normal
+            $vulnOutput = (dotnet list TotalDrop.WinUI.csproj package --vulnerable --include-transitive --no-restore 2>&1) -join "`n"
+            Write-Host $vulnOutput
+            if ($LASTEXITCODE -ne 0 -or $vulnOutput -match "has the following vulnerable packages") {
+              throw "NuGet vulnerability audit failed for TotalDrop.WinUI.csproj"
+            }
+            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release -p:RestoreLockedMode=true --blame-hang-timeout 2m --verbosity normal
             if ($LASTEXITCODE -ne 0) {
               throw "TotalDrop.WinUI.Tests failed with exit code $LASTEXITCODE"
             }
@@ -569,7 +574,7 @@ jobs:
             Write-Host "Using native FFI DLL: $($env:TOTALDROP_FFI_DLL_PATH)"
             Write-Host "Using loopback rendezvous: $($env:TOTALDROP_TEST_RENDEZVOUS_BIN)"
             Write-Host "Using loopback relay: $($env:TOTALDROP_TEST_RELAY_BIN)"
-            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release --blame-hang-timeout 2m --verbosity normal
+            dotnet test TotalDrop.WinUI.Tests\TotalDrop.WinUI.Tests.csproj -c Release -p:RestoreLockedMode=true --blame-hang-timeout 2m --verbosity normal
             if ($LASTEXITCODE -ne 0) {
               throw "TotalDrop.WinUI.Tests (ARM64) failed with exit code $LASTEXITCODE"
             }

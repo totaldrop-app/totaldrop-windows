@@ -858,8 +858,11 @@ def check_csproj_and_aot_contracts(root: Path, milestone: str = "M1") -> None:
     for pkg in tree.findall(".//PackageReference"):
         if pkg.attrib.get("Include") == "Microsoft.WindowsAppSDK":
             wasdk_ver = pkg.attrib.get("Version", "")
-    if not re.match(r"^2\.", wasdk_ver):
-        raise ValueError(f"TotalDrop.WinUI.csproj Microsoft.WindowsAppSDK Version={wasdk_ver!r} does not match ^2.")
+    wasdk_match = re.match(r"^(2\.\d+\.\d+)(?:\.\d+)?$", wasdk_ver)
+    if not wasdk_match:
+        raise ValueError(f"TotalDrop.WinUI.csproj Microsoft.WindowsAppSDK Version={wasdk_ver!r} does not match ^2.minor.patch")
+    expected_runtime_min_ver = f"{wasdk_match.group(1)}.0"
+    expected_ms_publisher = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
 
     # Check both x64 and ARM64 manifest dependencies on Microsoft.WindowsAppRuntime.2
     for manifest_rel in (
@@ -868,12 +871,26 @@ def check_csproj_and_aot_contracts(root: Path, milestone: str = "M1") -> None:
     ):
         manifest_path = root.joinpath(*manifest_rel)
         m_root = ET.fromstring(manifest_path.read_text(encoding="utf-8"))
-        deps = [
-            el.attrib.get("Name", "")
+        wasdk_els = [
+            el
             for el in m_root.findall(f".//{{{APPX_NS}}}PackageDependency")
+            if el.attrib.get("Name") == "Microsoft.WindowsAppRuntime.2"
         ]
-        if "Microsoft.WindowsAppRuntime.2" not in deps:
-            raise ValueError(f"{manifest_rel[1]} missing Microsoft.WindowsAppRuntime.2 dependency (got {deps})")
+        if len(wasdk_els) != 1:
+            raise ValueError(
+                f"{manifest_rel[1]} must declare exactly 1 Microsoft.WindowsAppRuntime.2 dependency (found {len(wasdk_els)})"
+            )
+        dep_el = wasdk_els[0]
+        if dep_el.attrib.get("Publisher") != expected_ms_publisher:
+            raise ValueError(
+                f"{manifest_rel[1]} Microsoft.WindowsAppRuntime.2 Publisher={dep_el.attrib.get('Publisher')!r} "
+                f"!= {expected_ms_publisher!r}"
+            )
+        if dep_el.attrib.get("MinVersion") != expected_runtime_min_ver:
+            raise ValueError(
+                f"{manifest_rel[1]} Microsoft.WindowsAppRuntime.2 MinVersion={dep_el.attrib.get('MinVersion')!r} "
+                f"!= {expected_runtime_min_ver!r}"
+            )
 
     # Scan C# & XAML app files (excluding TotalDrop.WinUI.Tests)
     cs_files = iter_app_files(root, "*.cs")

@@ -1979,6 +1979,18 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
             "AppxManifest.xml <TargetDeviceFamily> must specify Name='Windows.Desktop' "
             f"MinVersion='10.0.26100.0', got {tdf.attrib!r}"
         )
+    max_ver_tested = tdf.attrib.get("MaxVersionTested")
+    if max_ver_tested is not None:
+        if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", max_ver_tested):
+            raise ValueError(
+                "AppxManifest.xml <TargetDeviceFamily> MaxVersionTested must be a 4-part version, "
+                f"got {max_ver_tested!r}"
+            )
+        if tuple(int(part) for part in max_ver_tested.split(".")) < (10, 0, 26100, 0):
+            raise ValueError(
+                "AppxManifest.xml <TargetDeviceFamily> MaxVersionTested must be >= 10.0.26100.0, "
+                f"got {max_ver_tested!r}"
+            )
     doc_pkg_deps = manifest_root.findall(f".//{appx_ns}PackageDependency")
     direct_pkg_deps = deps_el.findall(f"{appx_ns}PackageDependency")
     if len(doc_pkg_deps) != len(direct_pkg_deps):
@@ -1988,14 +2000,27 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
     winappsdk_deps = [
         dep for dep in direct_pkg_deps if dep.attrib.get("Name") == "Microsoft.WindowsAppRuntime.2"
     ]
-    if (
-        len(winappsdk_deps) != 1
-        or not winappsdk_deps[0].attrib.get("MinVersion", "").strip()
-        or not winappsdk_deps[0].attrib.get("Publisher", "").strip()
-    ):
+    expected_ms_publisher = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+    if len(winappsdk_deps) != 1:
         raise ValueError(
             "AppxManifest.xml <Dependencies> must declare exactly 1 valid "
             "<PackageDependency Name='Microsoft.WindowsAppRuntime.2' ...>"
+        )
+    wasdk_dep = winappsdk_deps[0]
+    wasdk_min_ver = wasdk_dep.attrib.get("MinVersion", "").strip()
+    wasdk_publisher = wasdk_dep.attrib.get("Publisher", "").strip()
+    if wasdk_publisher != expected_ms_publisher:
+        raise ValueError(
+            "AppxManifest.xml Microsoft.WindowsAppRuntime.2 Publisher mismatch: "
+            f"expected {expected_ms_publisher!r}, got {wasdk_publisher!r}"
+        )
+    if (
+        not re.fullmatch(r"2\.\d+\.\d+\.\d+", wasdk_min_ver)
+        or tuple(int(part) for part in wasdk_min_ver.split(".")) < (2, 7, 2, 0)
+    ):
+        raise ValueError(
+            "AppxManifest.xml Microsoft.WindowsAppRuntime.2 MinVersion must be a 4-part "
+            f"2.x version >= 2.7.2.0, got {wasdk_min_ver!r}"
         )
 
     # 0c. <Resources> exact 35 canonical languages (no duplicates, missing, or extras).
