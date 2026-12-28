@@ -33,6 +33,7 @@ public sealed partial class SendPage : Page
     private const int QrQuietZoneModules = 4;
 
     private readonly UISettings _uiSettings = new();
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcherQueue;
     private readonly HashSet<TransferItemModel> _measuringDirectories = [];
     private CancellationTokenSource? _measureCts;
     private SendViewModel? _subscribedVm;
@@ -40,6 +41,7 @@ public sealed partial class SendPage : Page
     private string _renderedQrModules = string.Empty;
     private bool _koseAnimating;
     private bool _syncingModeSelector;
+    private bool _subscribedTextScale;
     private ContentDialog? _activeCancelDialog;
 
     public SendViewModel ViewModel { get; private set; } = SendViewModel.CreateDesignPlaceholder();
@@ -47,9 +49,11 @@ public sealed partial class SendPage : Page
     public SendPage()
     {
         NavigationCacheMode = NavigationCacheMode.Required;
+        _dispatcherQueue = DispatcherQueue;
         InitializeComponent();
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
+        SizeChanged += OnPageSizeChanged;
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
@@ -63,8 +67,10 @@ public sealed partial class SendPage : Page
         }
 
         AttachViewModelEvents(ViewModel);
+        SubscribeTextScaleChanges();
         SyncModeSelectorBar();
         UpdateQrCodeVisual();
+        UpdateCodeCardLayout();
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -74,9 +80,11 @@ public sealed partial class SendPage : Page
         {
             ViewModel = vm;
             AttachViewModelEvents(vm);
+            SubscribeTextScaleChanges();
             Bindings.Update();
             SyncModeSelectorBar();
             UpdateQrCodeVisual();
+            UpdateCodeCardLayout();
             RefreshKoseAnimation();
             if (ViewModel.ActiveSessionId != 0)
             {
@@ -91,6 +99,7 @@ public sealed partial class SendPage : Page
     {
         base.OnNavigatedFrom(e);
         DetachViewModelEvents();
+        UnsubscribeTextScaleChanges();
         StopKoseAnimation();
         DismissActiveDialog();
     }
@@ -123,6 +132,8 @@ public sealed partial class SendPage : Page
     public void StopTrackingBindings()
     {
         DetachViewModelEvents();
+        UnsubscribeTextScaleChanges();
+        SizeChanged -= OnPageSizeChanged;
         CancelDirectoryMeasurement();
         StopKoseAnimation();
         DismissActiveDialog();
@@ -133,10 +144,134 @@ public sealed partial class SendPage : Page
     {
         // Active-session FFI polling is owned by MainWindow so tab switches never stall transfers.
         DetachViewModelEvents();
+        UnsubscribeTextScaleChanges();
         SelectedItemsRepeater.ItemsSource = null;
         CancelDirectoryMeasurement();
         StopKoseAnimation();
         DismissActiveDialog();
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs e) => UpdateCodeCardLayout();
+
+    private void SubscribeTextScaleChanges()
+    {
+        if (_subscribedTextScale)
+        {
+            return;
+        }
+
+        try
+        {
+            _uiSettings.TextScaleFactorChanged += OnTextScaleFactorChanged;
+            _subscribedTextScale = true;
+        }
+        catch (Exception)
+        {
+            // Ignore shell environments that do not expose TextScaleFactorChanged.
+        }
+    }
+
+    private void UnsubscribeTextScaleChanges()
+    {
+        if (!_subscribedTextScale)
+        {
+            return;
+        }
+
+        _subscribedTextScale = false;
+        try
+        {
+            _uiSettings.TextScaleFactorChanged -= OnTextScaleFactorChanged;
+        }
+        catch (Exception)
+        {
+            // Ignore teardown errors.
+        }
+    }
+
+    private void OnTextScaleFactorChanged(UISettings sender, object args)
+    {
+        try
+        {
+            _dispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_subscribedTextScale || !IsLoaded)
+                {
+                    return;
+                }
+
+                UpdateCodeCardLayout();
+            });
+        }
+        catch (Exception)
+        {
+            // Ignore shutdown races if the DispatcherQueue has already closed.
+        }
+    }
+
+    private void UpdateCodeCardLayout()
+    {
+        double textScale = 1.0;
+        try
+        {
+            textScale = _uiSettings.TextScaleFactor;
+        }
+        catch (Exception)
+        {
+            textScale = 1.0;
+        }
+
+        // Stack QR below the transfer code on default/narrow widths or elevated text scale
+        // so long localized labels and 200%+ scaling never crowd the code card (#32).
+        bool sideBySide = QrPathPlanner.ShouldLayoutSideBySide(ActualWidth, textScale);
+        if (sideBySide)
+        {
+            CodeCardCol1.Width = GridLength.Auto;
+            Grid.SetRow(CodeDetailsPanel, 0);
+            Grid.SetColumn(CodeDetailsPanel, 0);
+            Grid.SetColumnSpan(CodeDetailsPanel, 1);
+            Grid.SetRow(QrCodePanel, 0);
+            Grid.SetColumn(QrCodePanel, 1);
+            Grid.SetColumnSpan(QrCodePanel, 1);
+            QrCodePanel.Margin = new Thickness(16, 0, 0, 0);
+            QrCodePanel.HorizontalAlignment = HorizontalAlignment.Right;
+            QrCodePanel.VerticalAlignment = VerticalAlignment.Center;
+        }
+        else
+        {
+            CodeCardCol1.Width = new GridLength(0);
+            Grid.SetRow(CodeDetailsPanel, 0);
+            Grid.SetColumn(CodeDetailsPanel, 0);
+            Grid.SetColumnSpan(CodeDetailsPanel, 2);
+            Grid.SetRow(QrCodePanel, 1);
+            Grid.SetColumn(QrCodePanel, 0);
+            Grid.SetColumnSpan(QrCodePanel, 2);
+            QrCodePanel.Margin = new Thickness(0, 16, 0, 0);
+            QrCodePanel.HorizontalAlignment = HorizontalAlignment.Center;
+            QrCodePanel.VerticalAlignment = VerticalAlignment.Top;
+        }
+    }
+
+    private async void OnAddFilesAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (ViewModel.IsWindowBusyQuery?.Invoke() == true || !IsLoaded || s_isPickerOpen || ViewModel.Phase != SendPhase.Idle)
+        {
+            return;
+        }
+
+        await AddFromPickerAsync(pickFolder: false);
+    }
+
+    private async void OnAddFolderAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (ViewModel.IsWindowBusyQuery?.Invoke() == true || !IsLoaded || s_isPickerOpen || ViewModel.Phase != SendPhase.Idle)
+        {
+            return;
+        }
+
+        await AddFromPickerAsync(pickFolder: true);
     }
 
     private void AttachViewModelEvents(SendViewModel vm)
@@ -200,9 +335,8 @@ public sealed partial class SendPage : Page
 
     private void UpdateQrCodeVisual()
     {
-        if (!ViewModel.IsTransferRunning
-            || ViewModel.QrSide <= 0
-            || string.IsNullOrEmpty(ViewModel.QrModules))
+        if (ViewModel.Phase != SendPhase.Waiting
+            || !QrPathPlanner.ShouldDisplayForWaitingPhase(true, ViewModel.QrSide, ViewModel.QrModules))
         {
             if (_renderedQrSide != 0 || _renderedQrModules.Length != 0)
             {

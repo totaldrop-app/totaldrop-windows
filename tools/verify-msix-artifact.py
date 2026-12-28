@@ -116,7 +116,8 @@ REQUIRED_FFI_EXPORTS: tuple[str, ...] = (
     "totaldrop_win_session_cancel",
     "totaldrop_win_session_destroy",
     "totaldrop_win_shutdown",
-    # Phase 3 Router (7 exports -> 31 cumulative)
+    # Phase 3 Router + QR (8 exports -> 32 cumulative)
+    "totaldrop_win_code_qr_json",
     "totaldrop_win_router_create",
     "totaldrop_win_router_ingest_ipc_bytes_json",
     "totaldrop_win_router_update_locale_json",

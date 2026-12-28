@@ -16,6 +16,30 @@ public static class QrPathPlanner
 {
     public const int MinSide = 21;
     public const int MaxSide = 177;
+    public const double SideBySideMinPageWidth = 520.0;
+    public const double SideBySideMaxTextScale = 1.25;
+
+    /// <summary>
+    /// Returns <see langword="true"/> only when the Send screen is strictly in
+    /// the waiting phase and holds a non-empty QR matrix with valid dimensions.
+    /// </summary>
+    public static bool ShouldDisplayForWaitingPhase(bool isWaitingPhase, int side, string? modules) =>
+        isWaitingPhase
+        && side >= MinSide
+        && side <= MaxSide
+        && !string.IsNullOrEmpty(modules)
+        && modules.Length == side * side;
+
+    /// <summary>
+    /// Decides whether the QR panel sits beside the transfer code or stacks
+    /// below it so narrow windows and elevated text scales never crowd copy/QR.
+    /// </summary>
+    public static bool ShouldLayoutSideBySide(double pageWidth, double textScaleFactor) =>
+        double.IsFinite(pageWidth)
+        && double.IsFinite(textScaleFactor)
+        && pageWidth >= SideBySideMinPageWidth
+        && textScaleFactor > 0.0
+        && textScaleFactor <= SideBySideMaxTextScale;
 
     /// <summary>
     /// Validates <paramref name="side"/> and row-major <paramref name="modules"/>

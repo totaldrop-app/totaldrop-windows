@@ -102,7 +102,7 @@ class TestPeHardeningCorruptedHeadersAndEdgeCases(unittest.TestCase):
             "totaldrop_win_router_create", "totaldrop_win_router_ingest_ipc_bytes_json",
             "totaldrop_win_router_update_locale_json", "totaldrop_win_router_set_animations_json",
             "totaldrop_win_router_set_activity_json", "totaldrop_win_router_drain_ndjson",
-            "totaldrop_win_router_destroy",
+            "totaldrop_win_router_destroy", "totaldrop_win_code_qr_json",
         ]
         (root / "totaldrop-winui.exe").write_bytes(
             _build_synthetic_pe32_plus(

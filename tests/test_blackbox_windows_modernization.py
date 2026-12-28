@@ -565,6 +565,32 @@ class TestGate1LiveImplementationAudit(unittest.TestCase):
         self.assertIn('x:Name="LayoutWidthStates"', recv_xaml, "ReceivePage.xaml missing responsive LayoutWidthStates")
         self.assertIn('x:Name="LayoutWidthStates"', settings_xaml, "SettingsPage.xaml missing responsive LayoutWidthStates")
 
+        # 6. Work-area minimum size tracking & Done single-button span (#31)
+        self.assertIn("_lastWorkArea", mw_cs, "MainWindow.xaml.cs must track display work area alongside DPI")
+        self.assertIn("QueryWindowWorkArea(", mw_cs, "OnAppWindowChanged must recompute min size on work-area changes")
+        recv_cs = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "Views" / "ReceivePage.xaml.cs").read_text(encoding="utf-8")
+        self.assertIn('x:Name="DoneFilesCol0"', recv_xaml, "ReceivePage.xaml must name DoneFilesCol0")
+        self.assertIn("UpdateDoneFilesButtonLayout()", recv_cs, "ReceivePage.xaml.cs must collapse empty DoneFilesCol0")
+
+        # 7. QR visibility restricted to SendPhase.Waiting, text-scale layout, and verifier exports (#32)
+        vm_cs = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "ViewModels" / "TransferViewModels.cs").read_text(encoding="utf-8")
+        send_cs = (TOTALDROP_WINDOWS_ROOT / "ui-winui3-fluent2" / "Views" / "SendPage.xaml.cs").read_text(encoding="utf-8")
+        qr_vis_match = re.search(r"public Visibility QrVisibility\s*=>\s*(.*?);", vm_cs, re.DOTALL)
+        self.assertIsNotNone(qr_vis_match, "QrVisibility getter missing in TransferViewModels.cs")
+        self.assertIn("_phase == SendPhase.Waiting", qr_vis_match.group(1), "QrVisibility must be gated on SendPhase.Waiting")
+        self.assertNotIn("IsTransferRunning", qr_vis_match.group(1), "QrVisibility must not remain visible past Waiting")
+        self.assertIn("ViewModel.Phase != SendPhase.Waiting", send_cs, "UpdateQrCodeVisual must clear QR outside Waiting")
+        self.assertIn("TextScaleFactorChanged", send_cs, "SendPage.xaml.cs must restack QR card on text-scale changes")
+
+        msix_verifier = (TOTALDROP_WINDOWS_ROOT / "tools" / "verify-msix-artifact.py").read_text(encoding="utf-8")
+        pe_verifier = (TOTALDROP_WINDOWS_ROOT / "tools" / "e2e" / "verify_pe_hardening.py").read_text(encoding="utf-8")
+        self.assertIn('"totaldrop_win_code_qr_json"', msix_verifier, "verify-msix-artifact.py must require totaldrop_win_code_qr_json")
+        self.assertIn('"totaldrop_win_code_qr_json"', pe_verifier, "verify_pe_hardening.py must require totaldrop_win_code_qr_json")
+
+        # 8. Reduced-motion frame navigation transitions & Fluent 2 KeyboardAccelerators
+        self.assertIn("SuppressNavigationTransitionInfo", mw_cs, "NavigateContentFrame must respect AnimationsAllowed")
+        self.assertIn("KeyboardAccelerator", mw_xaml, "MainWindow.xaml navigation items must declare KeyboardAccelerators")
+        self.assertIn("KeyboardAccelerator", send_xaml, "SendPage.xaml drop buttons must declare KeyboardAccelerators")
 
 
 # ---------------------------------------------------------------------------

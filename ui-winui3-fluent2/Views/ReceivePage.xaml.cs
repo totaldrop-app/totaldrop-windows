@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.ComponentModel;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -28,6 +29,7 @@ namespace TotalDrop.WinUI.Views;
 public sealed partial class ReceivePage : Page
 {
     private readonly UISettings _uiSettings = new();
+    private ReceiveViewModel? _subscribedVm;
     private bool _koseAnimating;
     private bool _isPickerOpen;
     private ContentDialog? _activeCancelDialog;
@@ -38,7 +40,74 @@ public sealed partial class ReceivePage : Page
     {
         NavigationCacheMode = NavigationCacheMode.Required;
         InitializeComponent();
+        Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
+        LayoutWidthStates.CurrentStateChanged += OnLayoutWidthStateChanged;
+    }
+
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        AttachViewModelEvents(ViewModel);
+        UpdateDoneFilesButtonLayout();
+    }
+
+    private void OnLayoutWidthStateChanged(object sender, VisualStateChangedEventArgs e)
+    {
+        UpdateDoneFilesButtonLayout();
+    }
+
+    private void AttachViewModelEvents(ReceiveViewModel vm)
+    {
+        if (ReferenceEquals(_subscribedVm, vm))
+        {
+            return;
+        }
+
+        DetachViewModelEvents();
+        _subscribedVm = vm;
+        _subscribedVm.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void DetachViewModelEvents()
+    {
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedVm = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(ReceiveViewModel.OpenFolderVisibility)
+                or nameof(ReceiveViewModel.SavedToFolder)
+                or nameof(ReceiveViewModel.Phase))
+        {
+            UpdateDoneFilesButtonLayout();
+        }
+    }
+
+    private void UpdateDoneFilesButtonLayout()
+    {
+        bool hasFolder = ViewModel.OpenFolderVisibility == Visibility.Visible;
+        bool isWide = ReferenceEquals(LayoutWidthStates.CurrentState, WideLayoutState)
+            || (LayoutWidthStates.CurrentState is null && ActualWidth >= 440);
+
+        if (hasFolder)
+        {
+            DoneFilesCol0.Width = new GridLength(1, GridUnitType.Star);
+            DoneFilesCol1.Width = new GridLength(1, GridUnitType.Star);
+            DoneFilesButtonsGrid.ColumnSpacing = isWide ? 8 : 0;
+            DoneFilesButtonsGrid.RowSpacing = isWide ? 0 : 8;
+        }
+        else
+        {
+            DoneFilesCol0.Width = new GridLength(0);
+            DoneFilesCol1.Width = new GridLength(1, GridUnitType.Star);
+            DoneFilesButtonsGrid.ColumnSpacing = 0;
+            DoneFilesButtonsGrid.RowSpacing = 0;
+        }
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -47,7 +116,9 @@ public sealed partial class ReceivePage : Page
         if (e.Parameter is ReceiveViewModel vm)
         {
             ViewModel = vm;
+            AttachViewModelEvents(vm);
             Bindings.Update();
+            UpdateDoneFilesButtonLayout();
             RefreshKoseAnimation();
             if (ViewModel.ActiveSessionId != 0)
             {
@@ -59,6 +130,7 @@ public sealed partial class ReceivePage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        DetachViewModelEvents();
         StopKoseAnimation();
         DismissActiveDialog();
     }
@@ -87,6 +159,8 @@ public sealed partial class ReceivePage : Page
 
     public void StopTrackingBindings()
     {
+        DetachViewModelEvents();
+        LayoutWidthStates.CurrentStateChanged -= OnLayoutWidthStateChanged;
         StopKoseAnimation();
         DismissActiveDialog();
         Bindings.StopTracking();
@@ -95,6 +169,7 @@ public sealed partial class ReceivePage : Page
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
         // Active-session FFI polling is owned by MainWindow so tab switches never stall transfers.
+        DetachViewModelEvents();
         StopKoseAnimation();
         DismissActiveDialog();
     }

@@ -104,15 +104,6 @@
                         <Setter Target="CreateCodeButton.(Grid.ColumnSpan)" Value="1" />
                         <Setter Target="CreateCodeButton.HorizontalAlignment" Value="Right" />
                         <Setter Target="CreateCodeButton.VerticalAlignment" Value="Center" />
-                        <Setter Target="CodeDetailsPanel.(Grid.Row)" Value="0" />
-                        <Setter Target="CodeDetailsPanel.(Grid.Column)" Value="0" />
-                        <Setter Target="CodeDetailsPanel.(Grid.ColumnSpan)" Value="1" />
-                        <Setter Target="QrCodePanel.(Grid.Row)" Value="0" />
-                        <Setter Target="QrCodePanel.(Grid.Column)" Value="1" />
-                        <Setter Target="QrCodePanel.(Grid.ColumnSpan)" Value="1" />
-                        <Setter Target="QrCodePanel.Margin" Value="16,0,0,0" />
-                        <Setter Target="QrCodePanel.HorizontalAlignment" Value="Right" />
-                        <Setter Target="QrCodePanel.VerticalAlignment" Value="Center" />
                         <Setter Target="CodeActionsGrid.HorizontalAlignment" Value="Stretch" />
                         <Setter Target="CodeActionsGrid.ColumnSpacing" Value="8" />
                         <Setter Target="CodeActionsGrid.RowSpacing" Value="0" />
@@ -161,15 +152,6 @@
                         <Setter Target="CreateCodeButton.(Grid.ColumnSpan)" Value="2" />
                         <Setter Target="CreateCodeButton.HorizontalAlignment" Value="Stretch" />
                         <Setter Target="CreateCodeButton.VerticalAlignment" Value="Stretch" />
-                        <Setter Target="CodeDetailsPanel.(Grid.Row)" Value="0" />
-                        <Setter Target="CodeDetailsPanel.(Grid.Column)" Value="0" />
-                        <Setter Target="CodeDetailsPanel.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="QrCodePanel.(Grid.Row)" Value="1" />
-                        <Setter Target="QrCodePanel.(Grid.Column)" Value="0" />
-                        <Setter Target="QrCodePanel.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="QrCodePanel.Margin" Value="0,16,0,0" />
-                        <Setter Target="QrCodePanel.HorizontalAlignment" Value="Center" />
-                        <Setter Target="QrCodePanel.VerticalAlignment" Value="Top" />
                         <Setter Target="CodeActionsGrid.HorizontalAlignment" Value="Stretch" />
                         <Setter Target="CodeActionsGrid.ColumnSpacing" Value="0" />
                         <Setter Target="CodeActionsGrid.RowSpacing" Value="8" />
@@ -294,7 +276,12 @@
                                     Grid.Column="0"
                                     HorizontalAlignment="Stretch"
                                     Click="OnAddFilesClick"
+                                    KeyboardAcceleratorPlacementMode="Auto"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.Strings.SendAddFiles, Mode=OneWay}"
                                     AutomationProperties.Name="{x:Bind ViewModel.Strings.SendAddFiles, Mode=OneWay}">
+                                    <Button.KeyboardAccelerators>
+                                        <KeyboardAccelerator Modifiers="Control" Key="O" Invoked="OnAddFilesAcceleratorInvoked" />
+                                    </Button.KeyboardAccelerators>
                                     <TextBlock
                                         Text="{x:Bind ViewModel.Strings.SendAddFiles, Mode=OneWay}"
                                         TextWrapping="Wrap"
@@ -307,8 +294,12 @@
                                     Grid.Column="1"
                                     HorizontalAlignment="Stretch"
                                     Click="OnAddFolderClick"
+                                    KeyboardAcceleratorPlacementMode="Auto"
                                     ToolTipService.ToolTip="{x:Bind ViewModel.Strings.PickTitle, Mode=OneWay}"
                                     AutomationProperties.Name="{x:Bind ViewModel.Strings.PickTitle, Mode=OneWay}">
+                                    <Button.KeyboardAccelerators>
+                                        <KeyboardAccelerator Modifiers="Control,Shift" Key="O" Invoked="OnAddFolderAcceleratorInvoked" />
+                                    </Button.KeyboardAccelerators>
                                     <Grid ColumnSpacing="6" HorizontalAlignment="Center">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -406,6 +397,7 @@
                                             Padding="8"
                                             Tag="{x:Bind}"
                                             Click="OnRemoveItemClick"
+                                            ToolTipService.ToolTip="{x:Bind RemoveAccessibleName, Mode=OneWay}"
                                             AutomationProperties.Name="{x:Bind RemoveAccessibleName, Mode=OneWay}">
                                             <FontIcon FontSize="12" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE711;" />
                                         </Button>
@@ -616,7 +608,7 @@
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition x:Name="CodeCardCol1" Width="Auto" />
                         </Grid.ColumnDefinitions>
 
                         <StackPanel
