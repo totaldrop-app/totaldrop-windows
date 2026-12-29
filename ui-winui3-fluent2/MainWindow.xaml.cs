@@ -1731,23 +1731,13 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private void OnNavSendAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (_isClosed || _activeCloseDialog is not null)
-        {
-            return;
-        }
-
-        NavigateToSend();
+        // Preview handler navigates on initial key press and ignores auto-repeat.
         args.Handled = true;
     }
 
     private void OnNavReceiveAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (_isClosed || _activeCloseDialog is not null)
-        {
-            return;
-        }
-
-        NavigateToReceive();
+        // Preview handler navigates on initial key press and ignores auto-repeat.
         args.Handled = true;
     }
 
