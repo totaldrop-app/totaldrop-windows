@@ -54,6 +54,7 @@ public static class ShellRevealPlanner
     private static readonly string[] ReservedDosStems =
     [
         "CON", "PRN", "AUX", "NUL",
+        "CONIN$", "CONOUT$", "CLOCK$",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
         "COM\u00B9", "COM\u00B2", "COM\u00B3", "LPT\u00B9", "LPT\u00B2", "LPT\u00B3",
@@ -472,9 +473,41 @@ public static class ShellRevealPlanner
 
     private static bool ContainsControl(string value)
     {
-        foreach (char c in value)
+        ReadOnlySpan<char> remaining = value.AsSpan();
+        while (!remaining.IsEmpty)
         {
-            if (c <= 0x1F || (c >= 0x7F && c <= 0x9F))
+            if (System.Text.Rune.DecodeFromUtf16(remaining, out System.Text.Rune rune, out int consumed)
+                != System.Buffers.OperationStatus.Done
+                || consumed <= 0)
+            {
+                return true;
+            }
+
+            remaining = remaining[consumed..];
+            int cp = rune.Value;
+            if (cp <= 0x1F || (cp >= 0x7F && cp <= 0x9F))
+            {
+                return true;
+            }
+
+            // Permit ZWNJ (U+200C) and ZWJ (U+200D) used in Persian/Arabic/Indic words and emoji sequences.
+            if (cp is 0x200C or 0x200D)
+            {
+                continue;
+            }
+
+            if ((cp >= 0xFDD0 && cp <= 0xFDEF)
+                || (cp & 0xFFFE) == 0xFFFE
+                || (cp >= 0xE0000 && cp <= 0xE007F))
+            {
+                return true;
+            }
+
+            System.Globalization.UnicodeCategory category = System.Text.Rune.GetUnicodeCategory(rune);
+            if (category is System.Globalization.UnicodeCategory.Control
+                or System.Globalization.UnicodeCategory.Format
+                or System.Globalization.UnicodeCategory.LineSeparator
+                or System.Globalization.UnicodeCategory.ParagraphSeparator)
             {
                 return true;
             }

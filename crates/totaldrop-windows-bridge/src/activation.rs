@@ -72,9 +72,10 @@ const _: () = assert!(MAX_SHARE_TARGET_TEXT_BYTES as u64 == totaldrop_core::MAX_
 pub const LOCAL_PIPE_PREFIX: &str = r"\\.\pipe\LOCAL\app.totaldrop.TotalDrop.v1.";
 
 /// Reserved DOS / Win32 device stems rejected in every path segment.
-const RESERVED_DOS_STEMS: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+const RESERVED_DOS_STEMS: [&str; 25] = [
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$", "COM1", "COM2", "COM3", "COM4",
+    "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7",
+    "LPT8", "LPT9",
 ];
 
 /// Characters forbidden inside a Windows path component (after peeling the
@@ -478,7 +479,11 @@ fn is_disallowed_control(c: char) -> bool {
 fn is_reserved_dos_segment(segment: &str) -> bool {
     // Windows treats `CON`, `CON.txt`, `CON.tar.gz`, and `LPT¹` as device
     // names. Check the stem before the first `.`, trimmed of spaces.
-    let stem = segment.split('.').next().unwrap_or("").trim_end();
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ');
     let upper = stem.to_ascii_uppercase();
     if RESERVED_DOS_STEMS.contains(&upper.as_str()) {
         return true;
@@ -1473,5 +1478,23 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn reserved_console_and_clock_device_names_are_rejected() {
+        for bad in [
+            r"C:\Downloads\CONIN$",
+            r"C:\Downloads\conin$.txt",
+            r"C:\Downloads\CONOUT$",
+            r"C:\Downloads\conout$ .log",
+            r"C:\Downloads\CLOCK$",
+            r"C:\Downloads\clock$.bin",
+        ] {
+            assert_eq!(
+                WindowsSelectionPath::parse(bad),
+                Err(ActivationError::DeviceNamespaceForbidden),
+                "expected {bad:?} to be rejected as a reserved device name"
+            );
+        }
     }
 }
