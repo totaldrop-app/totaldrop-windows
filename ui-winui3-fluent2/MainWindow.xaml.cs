@@ -535,6 +535,14 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private void InitializeSessionAndRouter()
     {
+        lock (_routerLock)
+        {
+            if (_isClosed || _routerId != 0)
+            {
+                return;
+            }
+        }
+
         _sessionResolved = false;
         uint pid = (uint)Environment.ProcessId;
         uint sessionId = 0;
@@ -546,27 +554,38 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         _sessionId = sessionId;
         _sessionResolved = true;
 
-        IReadOnlyList<string> preferredLanguages = GlobalizationPreferences.Languages;
-        string joinedTags = string.Join(',', preferredLanguages);
-        string regionTag = System.Globalization.CultureInfo.CurrentCulture.Name;
-
         try
         {
+            IReadOnlyList<string> preferredLanguages = GlobalizationPreferences.Languages;
+            string joinedTags = string.Join(',', preferredLanguages);
+            string regionTag = System.Globalization.CultureInfo.CurrentCulture.Name;
             string appVersion = NativeBridge.TryGetVersionInfo()?.AppVersion ?? FallbackAppVersion;
             lock (_routerLock)
             {
+                if (_isClosed || _routerId != 0)
+                {
+                    return;
+                }
+
                 _routerId = NativeBridge.TryCreateRouter(
                     _sessionId,
                     joinedTags,
                     regionTag,
                     appVersion,
                     _uiSettings.AnimationsEnabled);
-                DrainRouterOutboxLocked();
+                if (_routerId != 0)
+                {
+                    DrainRouterOutboxLocked();
+                }
             }
         }
         catch (DllNotFoundException)
         {
             // Design-time XAML preview fallback before Rust DLL is staged.
+        }
+        catch (Exception)
+        {
+            // Leave _routerId at 0 so a subsequent activation retry can recover safely.
         }
     }
 
@@ -1889,6 +1908,29 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         Func<Task<ShareTargetInput>> extractPayloadAsync,
         IShareOperationLifecycle lifecycle)
     {
+        bool isClosed;
+        bool needsInit = false;
+        lock (_routerLock)
+        {
+            isClosed = _isClosed;
+            if (!isClosed)
+            {
+                needsInit = _routerId == 0;
+            }
+        }
+
+        if (!isClosed && needsInit)
+        {
+            try
+            {
+                InitializeSessionAndRouter();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"ShareTarget router initialization retry failed: {ex.Message}");
+            }
+        }
+
         ShareTargetRouteResult result = await ShareTargetRouter.RouteAsync(
             extractPayloadAsync,
             lifecycle,
@@ -1898,6 +1940,48 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         if (result.Succeeded && result.Decisions.Length > 0)
         {
             ApplyRouterDecisions(result.Decisions);
+        }
+        else if (!result.Succeeded && !string.IsNullOrEmpty(Strings.ErrorOther))
+        {
+            string message = Strings.ErrorOther;
+            bool closedNow;
+            lock (_routerLock)
+            {
+                closedNow = _isClosed;
+            }
+
+            if (!closedNow)
+            {
+                if (_dispatcherQueue.HasThreadAccess)
+                {
+                    BusyNoticeMessage = message;
+                    IsBusyNoticeOpen = true;
+                }
+                else
+                {
+                    try
+                    {
+                        _dispatcherQueue.TryEnqueue(() =>
+                        {
+                            bool closedOnUi;
+                            lock (_routerLock)
+                            {
+                                closedOnUi = _isClosed;
+                            }
+
+                            if (!closedOnUi)
+                            {
+                                BusyNoticeMessage = message;
+                                IsBusyNoticeOpen = true;
+                            }
+                        });
+                    }
+                    catch (Exception)
+                    {
+                        // Ignore shutdown races if the DispatcherQueue has already closed.
+                    }
+                }
+            }
         }
     }
 
