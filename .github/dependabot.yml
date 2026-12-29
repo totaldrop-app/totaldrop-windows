@@ -10,8 +10,12 @@ updates:
   #
   # Windows App SDK stays on 2.x: both appxmanifests depend on
   # Microsoft.WindowsAppRuntime.2 (SemVer 2.0 major-aligned family), so minor/patch
-  # updates are ABI-compatible while a new major (3.x) is a manual change. Bump
-  # manifest MinVersion manually whenever adopting APIs from a newer 2.x minor.
+  # updates are ABI-compatible while a new major (3.x) is a manual change. Note:
+  # tools/e2e/verify_static_contracts.py requires PackageDependency
+  # [@Name='Microsoft.WindowsAppRuntime.2']/@MinVersion to match the csproj
+  # Microsoft.WindowsAppSDK version in 4-part form (<major.minor.patch>.0), so
+  # Dependabot SDK minor/patch PRs fail CI until both Package.*.appxmanifest files
+  # are updated together (or the check is relaxed).
   - package-ecosystem: nuget
     directories:
       - /ui-winui3-fluent2
