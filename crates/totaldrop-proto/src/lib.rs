@@ -130,9 +130,10 @@ impl SafePath {
     }
 }
 
-const RESERVED: [&str; 22] = [
+const RESERVED: [&str; 25] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$",
+    "CONOUT$", "CLOCK$",
 ];
 
 /// Characters no segment may contain on any platform. Besides the path
@@ -141,12 +142,11 @@ const RESERVED: [&str; 22] = [
 /// an alternate data stream.
 const FORBIDDEN: [char; 10] = ['/', '\\', '\0', ':', '<', '>', '"', '|', '?', '*'];
 
+/// Reject only explicit bidirectional embedding, override, and isolate controls.
+/// Other format characters (ZWNJ, ZWJ, LRM, RLM, ALM, ZWSP, WJ, BOM, SHY, and
+/// tag characters) stay allowed in paths and are escaped in UI display.
 fn is_bidi_control(c: char) -> bool {
-    let code = u32::from(c);
-    INVISIBLE_FORMAT
-        .iter()
-        .any(|(start, end)| (*start..=*end).contains(&code))
-        || (0xE0000..=0xE007F).contains(&code)
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 fn is_reserved_windows_stem(stem: &str) -> bool {
@@ -1195,12 +1195,17 @@ mod tests {
     }
 
     #[test]
-    fn validate_path_rejects_superscript_device_stems_and_invisible_format_chars() {
+    fn validate_path_checks_reserved_device_names_and_explicit_bidi_controls() {
         for name in [
             "COM\u{00B9}.txt",
             "com\u{00B2}",
             "LPT\u{00B3}.log",
             "lpt\u{00B9}",
+            "CONIN$",
+            "conin$.txt",
+            "CONOUT$",
+            "CLOCK$",
+            "clock$.log",
         ] {
             assert_eq!(
                 validate_path(&[name]),
@@ -1209,22 +1214,31 @@ mod tests {
             );
         }
         for bad in [
-            "a\u{200E}b.txt",
-            "a\u{200F}b.txt",
-            "a\u{061C}b.txt",
-            "a\u{200B}b.txt",
-            "a\u{200D}b.txt",
-            "a\u{2060}b.txt",
-            "\u{FEFF}a.txt",
-            "a\u{00AD}b.txt",
-            "a\u{E0001}b.txt",
-            "a\u{E007F}b.txt",
+            "a\u{202A}b.txt",
+            "a\u{202B}b.txt",
+            "a\u{202C}b.txt",
+            "a\u{202D}b.txt",
+            "a\u{202E}b.txt",
+            "a\u{2066}b.txt",
+            "a\u{2067}b.txt",
+            "a\u{2068}b.txt",
+            "a\u{2069}b.txt",
         ] {
             assert_eq!(
                 validate_path(&[bad]),
                 Err(PathError::BidiControl(0)),
                 "{bad:?}"
             );
+        }
+        for allowed in [
+            "می\u{200C}خواهم.pdf",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}.jpg",
+            "\u{200F}שלום.txt",
+            "a\u{200E}b.txt",
+            "a\u{061C}b.txt",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}.png",
+        ] {
+            assert!(validate_path(&[allowed]).is_ok(), "{allowed:?}");
         }
     }
 

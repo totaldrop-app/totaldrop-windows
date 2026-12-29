@@ -861,7 +861,7 @@ impl PlacementGate {
                 {
                     return Err(Error::Stopped);
                 }
-                let r = place_no_clobber(&part.path, &dir, &name, gate.pre_publish.as_ref());
+                let r = place_no_clobber(&part.path, &dir, &name);
                 if r.is_ok() && !part.path.exists() {
                     st.parts.remove(&part.path);
                     part.keep = true;
@@ -2081,12 +2081,17 @@ fn is_non_ads_motw_error(raw_os_error: Option<i32>) -> bool {
 }
 
 /// Returns `true` when a `std::fs::hard_link` error means the target
-/// filesystem does not support hard links (rather than a transient lock,
-/// permission error, or out-of-space failure).
+/// filesystem does not support hard links or denies link creation (rather than
+/// a transient lock or out-of-space failure). Note: on Windows
+/// `ERROR_ACCESS_DENIED` also falls back to `persist_noclobber`, which still
+/// enforces ACLs without overwriting.
 fn is_hard_link_unsupported_error(err: &std::io::Error) -> bool {
     if matches!(
         err.kind(),
-        std::io::ErrorKind::Unsupported | std::io::ErrorKind::CrossesDevices
+        std::io::ErrorKind::Unsupported
+            | std::io::ErrorKind::CrossesDevices
+            // Linux returns EPERM on vfat and Android SELinux denies link() with EACCES.
+            | std::io::ErrorKind::PermissionDenied
     ) {
         return true;
     }
@@ -2151,66 +2156,44 @@ fn tag_windows_motw(_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Atomically create `candidate` with `create_new(true)`, apply `pre_publish`
-/// and Windows MotW on the empty placeholder *before* copying payload bytes,
-/// sync, and remove `tmp` without ever overwriting an existing file.
+fn release_temp_path(path: tempfile::TempPath) {
+    // On Windows `keep()` calls `SetFileAttributesW` and can fail with
+    // `disable_cleanup` still `false`; always disable cleanup so `TempPath::drop`
+    // can never unlink `tmp` out from under `PartFile`.
+    if let Err(keep_err) = path.keep() {
+        let mut p = keep_err.path;
+        p.disable_cleanup(true);
+    }
+}
+
+/// Rename a verified staging file to `candidate` without ever overwriting an
+/// existing target. Uses `tempfile::TempPath::persist_noclobber` (which calls
+/// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows, keeping
+/// `unsafe_code = "forbid"` and preserving `:Zone.Identifier` MotW tags).
 /// Returns `Ok(false)` when `candidate` already exists so the caller can try
 /// the next free name.
-fn copy_no_clobber(
-    tmp: &Path,
-    candidate: &Path,
-    pre_publish: Option<&PrePublishHook>,
-) -> Result<bool> {
-    let mut dst = match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(candidate)
-    {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(e) => return Err(Error::Io(e)),
-    };
-    let copy_res: Result<()> = (|| {
-        if let Some(hook) = pre_publish {
-            hook(candidate).map_err(Error::Io)?;
+fn persist_no_clobber(tmp: &Path, candidate: &Path) -> Result<bool> {
+    let temp = tempfile::TempPath::try_from_path(tmp).map_err(Error::Io)?;
+    match temp.persist_noclobber(candidate) {
+        Ok(()) => Ok(true),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            release_temp_path(e.path);
+            Ok(false)
         }
-        // Tag Mark-of-the-Web on the 0-byte placeholder before any payload byte
-        // is visible at the final path so a crash or failed tag never exposes
-        // an untagged file.
-        tag_windows_motw(candidate)?;
-        let mut src = std::fs::File::open(tmp)?;
-        let mtime = src.metadata().and_then(|m| m.modified()).ok();
-        std::io::copy(&mut src, &mut dst)?;
-        if let Some(t) = mtime {
-            let _ = dst.set_modified(t);
+        Err(e) => {
+            release_temp_path(e.path);
+            Err(Error::Io(e.error))
         }
-        dst.sync_all()?;
-        Ok(())
-    })();
-    drop(dst);
-    if let Err(err) = copy_res {
-        let _ = std::fs::remove_file(candidate);
-        return Err(err);
     }
-    // Best-effort post-publish removal of the staging file; if AV momentarily
-    // holds it open, leave `candidate` intact and let `PartFile::drop` retry
-    // removing `tmp` rather than reporting a completed transfer as failed.
-    let _ = unlink_probe_with_retry(tmp, |p| std::fs::remove_file(p), std::thread::sleep);
-    Ok(true)
 }
 
 /// Move a verified temporary file to `name` in `dir` without ever replacing
 /// an existing file. A hard link fails atomically if the name exists, so a
 /// file that appears at the last moment is never overwritten; then the
-/// temporary name is removed. Filesystems without hard links fall back to an
-/// atomic `create_new` copy (never `rename`, which replaces existing targets
-/// on Windows via `MOVEFILE_REPLACE_EXISTING`).
-fn place_no_clobber(
-    tmp: &Path,
-    dir: &Path,
-    name: &str,
-    pre_publish: Option<&PrePublishHook>,
-) -> Result<PathBuf> {
+/// temporary name is removed. Filesystems without hard links fall back to
+/// `tempfile::TempPath::persist_noclobber` (atomic no-clobber rename; never
+/// `std::fs::rename`, which replaces existing targets on Windows).
+fn place_no_clobber(tmp: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
     let mut taken = HashSet::new();
     for _ in 0..10_000 {
         let candidate = dir.join(free_name(dir, name, &taken)?);
@@ -2225,7 +2208,7 @@ fn place_no_clobber(
                 }
             }
             Err(e) if is_hard_link_unsupported_error(&e) => {
-                if copy_no_clobber(tmp, &candidate, pre_publish)? {
+                if persist_no_clobber(tmp, &candidate)? {
                     return Ok(candidate);
                 }
                 if let Some(n) = candidate.file_name().and_then(|n| n.to_str()) {
@@ -4676,7 +4659,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), b"old").unwrap();
         std::fs::write(dir.join(".tmp1"), b"new").unwrap();
-        let placed = place_no_clobber(&dir.join(".tmp1"), &dir, "a.txt", None).unwrap();
+        let placed = place_no_clobber(&dir.join(".tmp1"), &dir, "a.txt").unwrap();
         assert_eq!(placed, dir.join("a (2).txt"));
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"old");
         assert_eq!(std::fs::read(&placed).unwrap(), b"new");
@@ -9030,7 +9013,7 @@ mod tests {
         assert!(is_hard_link_unsupported_error(&std::io::Error::from(
             std::io::ErrorKind::CrossesDevices
         )));
-        assert!(!is_hard_link_unsupported_error(&std::io::Error::from(
+        assert!(is_hard_link_unsupported_error(&std::io::Error::from(
             std::io::ErrorKind::PermissionDenied
         )));
         assert!(!is_hard_link_unsupported_error(&std::io::Error::from(
@@ -9039,7 +9022,7 @@ mod tests {
     }
 
     #[test]
-    fn copy_no_clobber_refuses_overwrite_and_removes_tmp() {
+    fn persist_no_clobber_refuses_overwrite_and_moves_tmp() {
         let dir = tempfile::tempdir().unwrap();
         let tmp = dir.path().join(".totaldrop-test.part");
         let existing = dir.path().join("report.txt");
@@ -9047,21 +9030,18 @@ mod tests {
         std::fs::write(&tmp, b"incoming payload").unwrap();
         std::fs::write(&existing, b"original content").unwrap();
 
-        let hook_saw_empty = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let hook_flag = std::sync::Arc::clone(&hook_saw_empty);
-        let hook: PrePublishHook = std::sync::Arc::new(move |p: &Path| -> std::io::Result<()> {
-            assert_eq!(std::fs::metadata(p)?.len(), 0);
-            hook_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
-        });
-
-        assert!(!copy_no_clobber(&tmp, &existing, Some(&hook)).unwrap());
-        assert!(!hook_saw_empty.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!persist_no_clobber(&tmp, &existing).unwrap());
         assert_eq!(std::fs::read(&existing).unwrap(), b"original content");
         assert!(tmp.exists());
 
-        assert!(copy_no_clobber(&tmp, &fresh, Some(&hook)).unwrap());
-        assert!(hook_saw_empty.load(std::sync::atomic::Ordering::SeqCst));
+        let missing_parent = dir.path().join("no-such-dir").join("report.txt");
+        assert!(matches!(
+            persist_no_clobber(&tmp, &missing_parent),
+            Err(Error::Io(_))
+        ));
+        assert!(tmp.exists());
+
+        assert!(persist_no_clobber(&tmp, &fresh).unwrap());
         assert_eq!(std::fs::read(&fresh).unwrap(), b"incoming payload");
         assert!(!tmp.exists());
     }
