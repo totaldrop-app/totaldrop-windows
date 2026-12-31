@@ -767,6 +767,11 @@ public sealed partial class SettingsStore
         }
     }
 
+    /// <summary>
+    /// Design-time preview fallback used strictly when <c>totaldrop_windows_ffi.dll</c>
+    /// is unavailable (<see cref="DllNotFoundException"/>). Runtime validation always
+    /// delegates to Rust <c>totaldrop_win_validate_server_url_json</c>.
+    /// </summary>
     internal static bool HasBasicWebSocketScheme(string candidate)
     {
         if (string.IsNullOrEmpty(candidate))

@@ -183,20 +183,28 @@
                     x:Name="NavSendItem"
                     Tag="send"
                     Content="{x:Bind SendTabTitle, Mode=OneWay}"
+                    KeyboardAcceleratorPlacementMode="Auto"
                     AutomationProperties.Name="{x:Bind SendTabTitle, Mode=OneWay}">
                     <NavigationViewItem.Icon>
                         <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE898;" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="Number1" Invoked="OnNavSendAcceleratorInvoked" />
+                    </NavigationViewItem.KeyboardAccelerators>
                 </NavigationViewItem>
 
                 <NavigationViewItem
                     x:Name="NavReceiveItem"
                     Tag="receive"
                     Content="{x:Bind ReceiveTabTitle, Mode=OneWay}"
+                    KeyboardAcceleratorPlacementMode="Auto"
                     AutomationProperties.Name="{x:Bind ReceiveTabTitle, Mode=OneWay}">
                     <NavigationViewItem.Icon>
                         <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE896;" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="Number2" Invoked="OnNavReceiveAcceleratorInvoked" />
+                    </NavigationViewItem.KeyboardAccelerators>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 

@@ -695,6 +695,8 @@ public sealed partial class SendViewModel : ObservableViewModel
 
     public Action? SessionPollingRequested { get; set; }
 
+    public Func<bool>? IsWindowBusyQuery { get; set; }
+
     public ulong ActiveSessionId { get; set; }
 
     public ulong DoneBytes { get; private set; }
@@ -1039,7 +1041,10 @@ public sealed partial class SendViewModel : ObservableViewModel
     public Visibility TextModeVisibility => _phase == SendPhase.Idle && _mode == SendInputMode.Text ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ActiveVisibility => IsTransferRunning ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CodeCardVisibility => !string.IsNullOrEmpty(_transferCode) && IsTransferRunning ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility QrVisibility => _qrSide > 0 && !string.IsNullOrEmpty(_qrModules) && IsTransferRunning ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility QrVisibility =>
+        QrPathPlanner.ShouldDisplayForWaitingPhase(_phase == SendPhase.Waiting, _qrSide, _qrModules)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     public Visibility VerificationVisibility => !string.IsNullOrEmpty(_verificationWords) && IsTransferRunning ? Visibility.Visible : Visibility.Collapsed;
     public Visibility WaitingAcceptVisibility => _phase == SendPhase.Connected ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ProgressVisibility => _phase == SendPhase.Transferring ? Visibility.Visible : Visibility.Collapsed;
@@ -1428,12 +1433,14 @@ public sealed partial class SendViewModel : ObservableViewModel
                 break;
 
             case "connected":
+                ClearQrCode();
                 VerificationWords = ev.JoinedWordsLtr ?? string.Empty;
                 StatusCaption = Strings.SendWaitingAccept;
                 Phase = SendPhase.Connected;
                 break;
 
             case "progress":
+                ClearQrCode();
                 if (ev.DoneBytes.HasValue)
                 {
                     DoneBytes = ev.DoneBytes.Value;
@@ -1459,6 +1466,7 @@ public sealed partial class SendViewModel : ObservableViewModel
                 break;
 
             case "done":
+                ClearQrCode();
                 WholePercent = 100;
                 RegionalPercentText = Strings.FormatPercent(1, 1).Formatted;
                 bool isTextSend = ev.IsText == true;
@@ -1494,6 +1502,7 @@ public sealed partial class SendViewModel : ObservableViewModel
                 break;
 
             case "failed":
+                ClearQrCode();
                 ErrorSummary = string.IsNullOrEmpty(ev.Summary) ? Strings.ErrorOther : ev.Summary;
                 ErrorCauseDetail = ev.CauseDetail ?? string.Empty;
                 ErrorTechnicalEnglish = ev.TechnicalEnglish ?? string.Empty;

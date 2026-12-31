@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using TotalDrop.WinUI.Interop;
 using TotalDrop.WinUI.Services;
 using TotalDrop.WinUI.ViewModels;
@@ -62,6 +63,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private WindowBounds? _lastRestoredBounds;
     private nint _hwnd;
     private uint _lastWindowDpi;
+    private WindowRect? _lastWorkArea;
     private ContentDialog? _activeCloseDialog;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _sessionPollTimer;
     private ulong _routerId;
@@ -174,6 +176,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         SendVm.BackgroundNotificationReady = OnBackgroundNotificationReady;
         ReceiveVm.BackgroundNotificationReady = OnBackgroundNotificationReady;
         SendVm.SessionPollingRequested = EnsureSessionPollingStarted;
+        SendVm.IsWindowBusyQuery = IsWindowBusy;
         ReceiveVm.SessionPollingRequested = EnsureSessionPollingStarted;
         SettingsVm.RequestNavigateBack = NavigateBackFromSettings;
 
@@ -381,7 +384,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    private void ApplyMinimumWindowSize(AppWindow appWindow, Microsoft.UI.WindowId windowId, double dpiScale)
+    private void ApplyMinimumWindowSize(
+        AppWindow appWindow,
+        Microsoft.UI.WindowId windowId,
+        double dpiScale,
+        WindowRect? knownWorkArea = null)
     {
         try
         {
@@ -391,15 +398,13 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
                 return;
             }
 
-            WindowRect? workArea = null;
-            DisplayArea? displayArea = DisplayArea.GetFromWindowId(windowId, DisplayAreaFallback.Primary);
-            if (displayArea is not null)
+            WindowRect? workArea = knownWorkArea ?? QueryWindowWorkArea(windowId);
+            if (workArea.HasValue)
             {
-                RectInt32 wa = displayArea.WorkArea;
-                workArea = new WindowRect(wa.X, wa.Y, wa.Width, wa.Height);
+                _lastWorkArea = workArea;
             }
 
-            (int minW, int minH) = WindowBoundsPlanner.ComputeMinimumSize(dpiScale, workArea);
+            (int minW, int minH) = WindowBoundsPlanner.ComputeMinimumSize(dpiScale, workArea ?? _lastWorkArea);
             presenter.PreferredMinimumWidth = minW;
             presenter.PreferredMinimumHeight = minH;
 
@@ -423,10 +428,29 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
+    private static WindowRect? QueryWindowWorkArea(Microsoft.UI.WindowId windowId)
+    {
+        try
+        {
+            DisplayArea? displayArea = DisplayArea.GetFromWindowId(windowId, DisplayAreaFallback.Primary);
+            if (displayArea is not null)
+            {
+                RectInt32 wa = displayArea.WorkArea;
+                return new WindowRect(wa.X, wa.Y, wa.Width, wa.Height);
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore transient display enumeration failures during monitor transitions.
+        }
+
+        return null;
+    }
+
     /// <summary>
-    /// Refreshes DPI-scaled minimum window constraints on monitor switches and
-    /// caches the latest restored placement so closing while maximized or
-    /// minimized still persists the user's normal window rectangle.
+    /// Refreshes DPI- and work-area-scaled minimum window constraints on monitor
+    /// or taskbar changes and caches the latest restored placement so closing while
+    /// maximized or minimized still persists the user's normal window rectangle.
     /// </summary>
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
@@ -438,10 +462,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         if (args.DidPositionChange || args.DidSizeChange)
         {
             uint dpi = QueryWindowDpi(_hwnd);
-            if (dpi != _lastWindowDpi)
+            WindowRect? workArea = QueryWindowWorkArea(sender.Id);
+            if (dpi != _lastWindowDpi || (workArea.HasValue && workArea != _lastWorkArea))
             {
                 _lastWindowDpi = dpi;
-                ApplyMinimumWindowSize(sender, sender.Id, dpi / 96.0);
+                ApplyMinimumWindowSize(sender, sender.Id, dpi / 96.0, workArea);
             }
 
             UpdateTitleBarInsets();
@@ -1693,12 +1718,27 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (ContentFrame.CurrentSourcePageType != pageType)
         {
-            ContentFrame.Navigate(pageType, parameter);
+            NavigationTransitionInfo transition = AnimationsAllowed
+                ? new EntranceNavigationTransitionInfo()
+                : new SuppressNavigationTransitionInfo();
+            ContentFrame.Navigate(pageType, parameter, transition);
             if (ContentFrame.BackStack.Count > 0)
             {
                 ContentFrame.BackStack.Clear();
             }
         }
+    }
+
+    private void OnNavSendAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        // Preview handler navigates on initial key press and ignores auto-repeat.
+        args.Handled = true;
+    }
+
+    private void OnNavReceiveAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        // Preview handler navigates on initial key press and ignores auto-repeat.
+        args.Handled = true;
     }
 
     private void NavigateToSend()
@@ -2621,7 +2661,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             }
             catch (Exception)
             {
-                // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN) or WinRT clipboard failures.
+                // Ignore transient Win32 clipboard lock (CLIPBRD_E_CANT_OPEN) or WinRT clipboard failures
+                // without clearing or switching the current Send state.
+                return;
             }
 
             if (_isClosed || IsWindowBusy())

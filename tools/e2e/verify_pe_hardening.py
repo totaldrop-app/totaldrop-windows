@@ -69,6 +69,7 @@ M2_EXTRA_FFI_EXPORTS: tuple[str, ...] = (
 )
 
 M3_EXTRA_FFI_EXPORTS: tuple[str, ...] = (
+    "totaldrop_win_code_qr_json",
     "totaldrop_win_router_create",
     "totaldrop_win_router_ingest_ipc_bytes_json",
     "totaldrop_win_router_update_locale_json",
@@ -854,7 +855,7 @@ def run_synthetic_unit_tests() -> None:
         d = Path(tmp) / "x64-ok"
         d.mkdir()
         all_ffi_exports = list(M1_FFI_EXPORTS) + list(M2_EXTRA_FFI_EXPORTS) + list(M3_EXTRA_FFI_EXPORTS)
-        assert len(all_ffi_exports) == 31
+        assert len(all_ffi_exports) == 32
         (d / "totaldrop-winui.exe").write_bytes(
             _build_synthetic_pe32_plus(
                 machine=IMAGE_FILE_MACHINE_AMD64,

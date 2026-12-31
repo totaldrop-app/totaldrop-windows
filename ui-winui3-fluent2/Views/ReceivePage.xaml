@@ -636,8 +636,8 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition x:Name="DoneFilesCol0" Width="*" />
+                            <ColumnDefinition x:Name="DoneFilesCol1" Width="*" />
                         </Grid.ColumnDefinitions>
                         <Button
                             x:Name="OpenSavedFolderButton"

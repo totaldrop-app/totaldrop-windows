@@ -1456,4 +1456,45 @@ public sealed class WindowsShellIntegrationTests
         Assert.False(NativeBridge.TryBuildCodeQr("https://evil.example/#7-harbor-rocket", out QrCodeDto? evilQr));
         Assert.Null(evilQr);
     }
+
+    [Fact]
+    public void QrPathPlanner_VisibilityAndResponsiveLayout_FollowsWaitingPhaseAndTextScale()
+    {
+        string modules = new('0', 21 * 21);
+
+        // Strictly visible only while waiting with valid matrix bounds.
+        Assert.True(QrPathPlanner.ShouldDisplayForWaitingPhase(isWaitingPhase: true, 21, modules));
+        Assert.False(QrPathPlanner.ShouldDisplayForWaitingPhase(isWaitingPhase: false, 21, modules));
+        Assert.False(QrPathPlanner.ShouldDisplayForWaitingPhase(isWaitingPhase: true, 0, modules));
+        Assert.False(QrPathPlanner.ShouldDisplayForWaitingPhase(isWaitingPhase: true, 20, modules));
+        Assert.False(QrPathPlanner.ShouldDisplayForWaitingPhase(isWaitingPhase: true, 178, modules));
+        Assert.False(QrPathPlanner.ShouldDisplayForWaitingPhase(isWaitingPhase: true, 21, string.Empty));
+        Assert.False(QrPathPlanner.ShouldDisplayForWaitingPhase(isWaitingPhase: true, 21, null));
+        Assert.False(QrPathPlanner.ShouldDisplayForWaitingPhase(isWaitingPhase: true, 21, modules[..^1]));
+
+        // Stack QR below on default 520px window (480px page width) and elevated text scales (e.g. 200%).
+        Assert.False(QrPathPlanner.ShouldLayoutSideBySide(pageWidth: 480.0, textScaleFactor: 1.0));
+        Assert.True(QrPathPlanner.ShouldLayoutSideBySide(pageWidth: 520.0, textScaleFactor: 1.0));
+        Assert.True(QrPathPlanner.ShouldLayoutSideBySide(pageWidth: 520.0, textScaleFactor: 1.25));
+        Assert.False(QrPathPlanner.ShouldLayoutSideBySide(pageWidth: 520.0, textScaleFactor: 1.5));
+        Assert.False(QrPathPlanner.ShouldLayoutSideBySide(pageWidth: 960.0, textScaleFactor: 2.0));
+        Assert.False(QrPathPlanner.ShouldLayoutSideBySide(pageWidth: double.NaN, textScaleFactor: 1.0));
+        Assert.False(QrPathPlanner.ShouldLayoutSideBySide(pageWidth: 960.0, textScaleFactor: 0.0));
+    }
+
+    [Fact]
+    public void WindowBoundsPlanner_ComputeMinimumSize_AdaptsToShorterWorkAreaAtSameDpi()
+    {
+        WindowRect tallMonitor = new(0, 0, 1920, 1080);
+        WindowRect shorterMonitor = new(0, 0, 1280, 680);
+
+        (int tallMinW, int tallMinH) = WindowBoundsPlanner.ComputeMinimumSize(dpiScale: 1.5, tallMonitor);
+        (int shortMinW, int shortMinH) = WindowBoundsPlanner.ComputeMinimumSize(dpiScale: 1.5, shorterMonitor);
+
+        Assert.Equal(630, tallMinW);
+        Assert.Equal(840, tallMinH);
+        Assert.Equal(630, shortMinW);
+        Assert.True(shortMinH < tallMinH, $"Expected shorter work area min height ({shortMinH}) < tall ({tallMinH})");
+        Assert.Equal(680, shortMinH);
+    }
 }
