@@ -36,7 +36,7 @@ Installers:
   - Architecture: x64
     InstallerType: msix
     PackageFamilyName: TotalDrop.TotalDrop_0000000000000
-    MinimumOSVersion: 10.0.19041.0
+    MinimumOSVersion: 10.0.26100.0
     Platform:
       - Windows.Desktop
     InstallerUrl: https://totaldrop.app/store/msix-only-see-adr-0016/TotalDrop_0.1.1.0_x64.msix

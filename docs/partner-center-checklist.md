@@ -89,7 +89,7 @@ Partner Center requires an EU Digital Services Act (DSA) self-declaration for vi
   - Zero `x86` slices (64-bit `x64` and `ARM64` only).
 - **Closed Flight #1 verification checklist (Customer Group MSA testers on `x64` + `ARM64`):**
   - [ ] Local WACK (`tools/run-wack.ps1`) reports `OVERALL_RESULT="PASS"` and `0` failed tests.
-  - [ ] Clean Store install resolves `Microsoft.WindowsAppRuntime.1.8` automatically.
+  - [ ] Clean Store install resolves `Microsoft.WindowsAppRuntime.2` automatically.
   - [ ] File Explorer top-level **"Send with TotalDrop"** menu works on single files, multiple files, and folders.
   - [ ] End-to-end file and plain-text transfers succeed across LAN and relay (`x64` <-> `ARM64` / Linux / Android).
   - [ ] `totaldrop://` protocol activation, Windows Share Target, background Toast activation, wake lock (`powercfg /requests`), and Private-network UDP firewall rule creation + clean uninstall removal all pass.

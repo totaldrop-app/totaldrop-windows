@@ -5,7 +5,7 @@
 """Deep structural, PRI, PE32+ hardening, CRT, COM, manifest, bundle, upload, and live C ABI verifier for TotalDrop MSIX packages.
 
 Uses only the Python standard library so it runs cleanly on GitHub Actions
-`ubuntu-latest`, `windows-latest`, and `windows-11-arm` runners without extra dependencies.
+`ubuntu-latest`, `windows-2025`, and `windows-11-arm` runners without extra dependencies.
 """
 
 from __future__ import annotations
@@ -1957,7 +1957,7 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
         if len(prop_val) > 256:
             raise ValueError(f"AppxManifest.xml <Properties>/<{prop_tag}> exceeds 256 characters")
 
-    # 0b. <Dependencies> exact Windows.Desktop >= 10.0.19041.0 and Microsoft.WindowsAppRuntime.1.8.
+    # 0b. <Dependencies> exact Windows.Desktop >= 10.0.26100.0 and Microsoft.WindowsAppRuntime.2.
     doc_deps = manifest_root.findall(f".//{appx_ns}Dependencies")
     direct_deps = manifest_root.findall(f"{appx_ns}Dependencies")
     if len(doc_deps) != 1 or len(direct_deps) != 1:
@@ -1974,11 +1974,23 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
             f"(doc={len(doc_tdfs)}, direct={len(direct_tdfs)})"
         )
     tdf = direct_tdfs[0]
-    if tdf.attrib.get("Name") != "Windows.Desktop" or tdf.attrib.get("MinVersion") != "10.0.19041.0":
+    if tdf.attrib.get("Name") != "Windows.Desktop" or tdf.attrib.get("MinVersion") != "10.0.26100.0":
         raise ValueError(
             "AppxManifest.xml <TargetDeviceFamily> must specify Name='Windows.Desktop' "
-            f"MinVersion='10.0.19041.0', got {tdf.attrib!r}"
+            f"MinVersion='10.0.26100.0', got {tdf.attrib!r}"
         )
+    max_ver_tested = tdf.attrib.get("MaxVersionTested")
+    if max_ver_tested is not None:
+        if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", max_ver_tested):
+            raise ValueError(
+                "AppxManifest.xml <TargetDeviceFamily> MaxVersionTested must be a 4-part version, "
+                f"got {max_ver_tested!r}"
+            )
+        if tuple(int(part) for part in max_ver_tested.split(".")) < (10, 0, 26100, 0):
+            raise ValueError(
+                "AppxManifest.xml <TargetDeviceFamily> MaxVersionTested must be >= 10.0.26100.0, "
+                f"got {max_ver_tested!r}"
+            )
     doc_pkg_deps = manifest_root.findall(f".//{appx_ns}PackageDependency")
     direct_pkg_deps = deps_el.findall(f"{appx_ns}PackageDependency")
     if len(doc_pkg_deps) != len(direct_pkg_deps):
@@ -1986,16 +1998,29 @@ def verify_manifest_extensions(manifest_root: ET.Element) -> None:
             "AppxManifest.xml contains <PackageDependency> outside top-level <Dependencies>"
         )
     winappsdk_deps = [
-        dep for dep in direct_pkg_deps if dep.attrib.get("Name") == "Microsoft.WindowsAppRuntime.1.8"
+        dep for dep in direct_pkg_deps if dep.attrib.get("Name") == "Microsoft.WindowsAppRuntime.2"
     ]
-    if (
-        len(winappsdk_deps) != 1
-        or not winappsdk_deps[0].attrib.get("MinVersion", "").strip()
-        or not winappsdk_deps[0].attrib.get("Publisher", "").strip()
-    ):
+    expected_ms_publisher = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+    if len(winappsdk_deps) != 1:
         raise ValueError(
             "AppxManifest.xml <Dependencies> must declare exactly 1 valid "
-            "<PackageDependency Name='Microsoft.WindowsAppRuntime.1.8' ...>"
+            "<PackageDependency Name='Microsoft.WindowsAppRuntime.2' ...>"
+        )
+    wasdk_dep = winappsdk_deps[0]
+    wasdk_min_ver = wasdk_dep.attrib.get("MinVersion", "").strip()
+    wasdk_publisher = wasdk_dep.attrib.get("Publisher", "").strip()
+    if wasdk_publisher != expected_ms_publisher:
+        raise ValueError(
+            "AppxManifest.xml Microsoft.WindowsAppRuntime.2 Publisher mismatch: "
+            f"expected {expected_ms_publisher!r}, got {wasdk_publisher!r}"
+        )
+    if (
+        not re.fullmatch(r"2\.\d+\.\d+\.\d+", wasdk_min_ver)
+        or tuple(int(part) for part in wasdk_min_ver.split(".")) < (2, 7, 2, 0)
+    ):
+        raise ValueError(
+            "AppxManifest.xml Microsoft.WindowsAppRuntime.2 MinVersion must be a 4-part "
+            f"2.x version >= 2.7.2.0, got {wasdk_min_ver!r}"
         )
 
     # 0c. <Resources> exact 35 canonical languages (no duplicates, missing, or extras).

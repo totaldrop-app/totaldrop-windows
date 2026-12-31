@@ -7,8 +7,8 @@
     <AssemblyName>totaldrop-winui</AssemblyName>
     <RootNamespace>TotalDrop.WinUI</RootNamespace>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
-    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
-    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <TargetPlatformMinVersion>10.0.26100.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.26100.0</SupportedOSPlatformVersion>
     <Version>0.1.0-beta.1</Version>
     <InformationalVersion>0.1.0-beta.1</InformationalVersion>
     <AssemblyVersion>0.1.1.0</AssemblyVersion>
@@ -21,6 +21,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
     <!-- Allowed strictly for source-generated [LibraryImport] P/Invoke to totaldrop_windows_ffi.dll -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefaultItemExcludes>$(DefaultItemExcludes);TotalDrop.WinUI.Tests\**</DefaultItemExcludes>
@@ -61,8 +66,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
   </ItemGroup>
 
   <!-- Deterministic Kose MSIX visual assets and Win32 icon staged into build/publish output -->
@@ -122,6 +127,14 @@
         <RelativePath>%(_PublishXbfFilesWithTargetPath.TargetPath)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+  <!-- Pin Native AOT toolpack versions so Linux 10.0.1xx and Windows 10.0.4xx SDKs resolve identical packages.lock.json entries -->
+  <Target Name="PinNativeAotToolPacks" BeforeTargets="ProcessFrameworkReferences">
+    <ItemGroup>
+      <KnownILCompilerPack Condition="'%(KnownILCompilerPack.TargetFramework)' == 'net10.0'" ILCompilerPackVersion="10.0.16" />
+      <KnownILLinkPack Condition="'%(KnownILLinkPack.TargetFramework)' == 'net10.0'" ILLinkPackVersion="10.0.16" />
     </ItemGroup>
   </Target>
 

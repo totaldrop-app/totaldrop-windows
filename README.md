@@ -16,7 +16,7 @@
 
 </div>
 
-Native Windows 11 desktop client, File Explorer `IExplorerCommand` shell integration, and isolated `x86_64` / `ARM64` MSIX packaging targets for **[TotalDrop](https://totaldrop.app)**, implementing **ADR 0016** (*Windows App Built with WinUI 3 and Distributed via Microsoft Store*), **ADR 0008** (*35 Languages & Regional Formatting*), and **ADR 0019** (*English by Default*).
+Native Windows 11 24H2 (build 26100) or later desktop client, File Explorer `IExplorerCommand` shell integration, and isolated `x86_64` / `ARM64` MSIX packaging targets for **[TotalDrop](https://totaldrop.app)**, implementing **ADR 0016** (*Windows App Built with WinUI 3 and Distributed via Microsoft Store*), **ADR 0008** (*35 Languages & Regional Formatting*), and **ADR 0019** (*English by Default*). Windows 10 and Windows 11 21H2–23H2 are not supported.
 
 ---
 
@@ -35,7 +35,7 @@ totaldrop-windows/
 │   ├── totaldrop-windows-bridge/        # Pure-Rust Windows 11 bridge: URI validation, Explorer IPC, 35-lang UI
 │   ├── totaldrop-windows-ffi/           # Thin C ABI cdylib boundary (totaldrop_windows_ffi.dll)
 │   └── totaldrop-explorer-ext/          # Pure-Rust IExplorerCommand COM server (totaldrop_explorer_ext.dll)
-├── ui-winui3-fluent2/                   # 100% native WinUI 3 (Windows App SDK 1.8+) + C# 14 (.NET 10 Native AOT)
+├── ui-winui3-fluent2/                   # 100% native WinUI 3 (Windows App SDK 2.x) + C# 14 (.NET 10 Native AOT)
 │   ├── TotalDrop.WinUI.csproj           # net10.0-windows10.0.26100.0, PublishAot=true, CsWinRT, x64;ARM64
 │   ├── App.xaml(.cs)                    # Single-instance Named Pipe IPC, totaldrop:// URI & Share Target activation
 │   ├── MainWindow.xaml(.cs)             # MicaBackdrop + DesktopAcrylic fallback, live Accent & High Contrast
@@ -62,7 +62,7 @@ totaldrop-windows/
 
 ### 1. WinUI 3 + C# 14 `.NET 10 Native AOT` (`PublishAot=true`)
 
-- **Why WinUI 3 instead of Qt or Flutter:** Per TotalDrop's platform design rules, desktop apps use the operating system's own toolkit so system theme behavior is exact rather than emulated. WinUI 3 (Windows App SDK 1.8+) provides authentic Windows 11 `MicaBackdrop` (with `DesktopAcrylicBackdrop` fallback when Mica is unavailable), custom `TitleBar` integration (`ExtendsContentIntoTitleBar`), live Windows system Accent Color tracking, `AccessibilitySettings.HighContrast` adaptation, `Segoe UI Variable` typography, and native UI Automation trees for Windows Narrator and NVDA.
+- **Why WinUI 3 instead of Qt or Flutter:** Per TotalDrop's platform design rules, desktop apps use the operating system's own toolkit so system theme behavior is exact rather than emulated. WinUI 3 (Windows App SDK 2.x) provides authentic Windows 11 `MicaBackdrop` (with `DesktopAcrylicBackdrop` fallback when Mica is unavailable), custom `TitleBar` integration (`ExtendsContentIntoTitleBar`), live Windows system Accent Color tracking, `AccessibilitySettings.HighContrast` adaptation, `Segoe UI Variable` typography, and native UI Automation trees for Windows Narrator and NVDA.
 - **Zero JIT, zero reflection:** `TotalDrop.WinUI.csproj` compiles directly to native machine code (`PublishAot=true`, `CsWinRT`, `LibraryImport` source generation, and compile-time `x:Bind` bindings—no reflection `{Binding}`), avoiding a separate `.NET` runtime dependency and delivering instant cold startup from File Explorer right-click invocations.
 - **Reduced motion (`UISettings.AnimationsEnabled`):** `totaldrop_windows_bridge::should_animate_mark` binds the TotalDrop corner mark (`Kose`) animation directly to Windows *Settings -> Accessibility -> Visual effects -> Animation effects*. When disabled—or when no active transfer is in flight—the mark rests cleanly with zero animation frames.
 
@@ -94,7 +94,7 @@ Windows 11's modern top-level right-click menu (**"Send with TotalDrop"**) is po
 
 ## Microsoft Store & MSIX Distribution Model (ADR 0016)
 
-- **Store-signed `.msixbundle` (`x64` + `ARM64`):** Both isolated architecture units (`target-x86_64/` and `target-arm64/`) are built on standard GitHub Actions Windows runners (`windows-latest` for `x64`, `windows-11-arm` for `ARM64`) and bundled into a single `.msixbundle` / `.msixupload`. Microsoft Store re-signs the certified MSIX with Microsoft's Store certificate, eliminating recurring OV/EV code-signing fees and SmartScreen reputation warnings; `winget` installs from the `msstore` source using the same signed Store package.
+- **Store-signed `.msixbundle` (`x64` + `ARM64`):** Both isolated architecture units (`target-x86_64/` and `target-arm64/`) are built on standard GitHub Actions Windows runners (`windows-2025` for `x64`, `windows-11-arm` for `ARM64`) and bundled into a single `.msixbundle` / `.msixupload`. Microsoft Store re-signs the certified MSIX with Microsoft's Store certificate, eliminating recurring OV/EV code-signing fees and SmartScreen reputation warnings; `winget` installs from the `msstore` source using the same signed Store package.
 - **Reproducibility & provenance boundary:** Input file timestamps, `.appxsym` archives, and `.msixupload` outer ZIP metadata are pinned to `SOURCE_DATE_EPOCH`; note that Windows SDK `makeappx.exe` embeds wall-clock ZIP timestamps inside generated `.msix`/`.msixbundle` containers and Microsoft Store re-signs ingested bundles during Store publishing. Build provenance attestations cover the CI-built `.msixbundle` and `.msixupload` prior to Partner Center upload.
 - **Security & capability boundary (`runFullTrust`):** As documented in ADR 0016, packaged WinUI 3 desktop apps declare `rescap:runFullTrust` and execute with the interactive user's standard desktop token (`asInvoker`) rather than an AppContainer sandbox.
 - **Firewall rule:** Both `Package.x64.appxmanifest` and `Package.arm64.appxmanifest` declare `desktop2:FirewallRules` scoped strictly to `totaldrop-winui.exe` over UDP on the `Private` profile for direct LAN QUIC peer discovery without unnecessary public-network exposure.

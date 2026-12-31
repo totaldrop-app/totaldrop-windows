@@ -9,7 +9,7 @@
     Explorer COM cdylibs + WinUI 3 .NET 10 Native AOT executable + MakePri
     resources.pri + strict makeappx.exe x64 MSIX package, optional Store
     identity projection and deterministic .appxsym symbols) on GitHub's
-    `windows-latest` runner (ADR 0016).
+    `windows-2025` runner (ADR 0016).
 #>
 
 [CmdletBinding()]
@@ -821,9 +821,10 @@ try {
     $publishArgs = @(
         "publish",
         "TotalDrop.WinUI.csproj",
-        "-r", "win-x64",
         "-c", "Release",
         "-p:Platform=x64",
+        "-p:RuntimeIdentifier=win-x64",
+        "-p:RestoreLockedMode=true",
         "-p:PublishAot=true",
         "-p:WindowsAppSDKSelfContained=false",
         "-p:AssemblyVersion=$Version",

@@ -837,6 +837,8 @@ def check_csproj_and_aot_contracts(root: Path, milestone: str = "M1") -> None:
     if tf != "net10.0-windows10.0.26100.0":
         raise ValueError(f"TotalDrop.WinUI.csproj TargetFramework={tf!r} != 'net10.0-windows10.0.26100.0'")
     required_props = [
+        ("TargetPlatformMinVersion", "10.0.26100.0"),
+        ("SupportedOSPlatformVersion", "10.0.26100.0"),
         ("PublishAot", "true"),
         ("TreatWarningsAsErrors", "true"),
         ("CsWinRTAotOptimizerEnabled", "true"),
@@ -856,18 +858,39 @@ def check_csproj_and_aot_contracts(root: Path, milestone: str = "M1") -> None:
     for pkg in tree.findall(".//PackageReference"):
         if pkg.attrib.get("Include") == "Microsoft.WindowsAppSDK":
             wasdk_ver = pkg.attrib.get("Version", "")
-    if not re.match(r"^1\.8\.", wasdk_ver):
-        raise ValueError(f"TotalDrop.WinUI.csproj Microsoft.WindowsAppSDK Version={wasdk_ver!r} does not match ^1.8.")
+    wasdk_match = re.match(r"^(2\.\d+\.\d+)(?:\.\d+)?$", wasdk_ver)
+    if not wasdk_match:
+        raise ValueError(f"TotalDrop.WinUI.csproj Microsoft.WindowsAppSDK Version={wasdk_ver!r} does not match ^2.minor.patch")
+    expected_runtime_min_ver = f"{wasdk_match.group(1)}.0"
+    expected_ms_publisher = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
 
-    # Check manifest dependency on Microsoft.WindowsAppRuntime.1.8
-    x64_manifest = root / "target-x86_64" / "Package.x64.appxmanifest"
-    m_root = ET.fromstring(x64_manifest.read_text(encoding="utf-8"))
-    deps = [
-        el.attrib.get("Name", "")
-        for el in m_root.findall(f".//{{{APPX_NS}}}PackageDependency")
-    ]
-    if "Microsoft.WindowsAppRuntime.1.8" not in deps:
-        raise ValueError(f"Package.x64.appxmanifest missing Microsoft.WindowsAppRuntime.1.8 dependency (got {deps})")
+    # Check both x64 and ARM64 manifest dependencies on Microsoft.WindowsAppRuntime.2
+    for manifest_rel in (
+        ("target-x86_64", "Package.x64.appxmanifest"),
+        ("target-arm64", "Package.arm64.appxmanifest"),
+    ):
+        manifest_path = root.joinpath(*manifest_rel)
+        m_root = ET.fromstring(manifest_path.read_text(encoding="utf-8"))
+        wasdk_els = [
+            el
+            for el in m_root.findall(f".//{{{APPX_NS}}}PackageDependency")
+            if el.attrib.get("Name") == "Microsoft.WindowsAppRuntime.2"
+        ]
+        if len(wasdk_els) != 1:
+            raise ValueError(
+                f"{manifest_rel[1]} must declare exactly 1 Microsoft.WindowsAppRuntime.2 dependency (found {len(wasdk_els)})"
+            )
+        dep_el = wasdk_els[0]
+        if dep_el.attrib.get("Publisher") != expected_ms_publisher:
+            raise ValueError(
+                f"{manifest_rel[1]} Microsoft.WindowsAppRuntime.2 Publisher={dep_el.attrib.get('Publisher')!r} "
+                f"!= {expected_ms_publisher!r}"
+            )
+        if dep_el.attrib.get("MinVersion") != expected_runtime_min_ver:
+            raise ValueError(
+                f"{manifest_rel[1]} Microsoft.WindowsAppRuntime.2 MinVersion={dep_el.attrib.get('MinVersion')!r} "
+                f"!= {expected_runtime_min_ver!r}"
+            )
 
     # Scan C# & XAML app files (excluding TotalDrop.WinUI.Tests)
     cs_files = iter_app_files(root, "*.cs")
@@ -1533,8 +1556,8 @@ def check_workflows_and_subplatform_scripts(root: Path) -> None:
     if "windows-x64-msix" not in jobs:
         raise ValueError(".github/workflows/ci.yml missing job 'windows-x64-msix'")
     win_job = jobs["windows-x64-msix"]
-    if not re.search(r"runs-on:\s*(windows-latest|windows-2025)\b", win_job):
-        raise ValueError("ci.yml windows-x64-msix must run on windows-latest or windows-2025")
+    if not re.search(r"runs-on:\s*windows-2025\b", win_job):
+        raise ValueError("ci.yml windows-x64-msix must run on pinned windows-2025")
     if not re.search(r'dotnet-version:\s*["\']?10\.0\.x["\']?', win_job):
         raise ValueError("ci.yml windows-x64-msix must pin .NET 10 (dotnet-version: 10.0.x)")
     if "rustup" not in win_job:
@@ -2756,8 +2779,8 @@ def check_m4_release_and_arm64_workflows(root: Path) -> None:
     if "tools/check-versions.py --store --require-store-identity" not in preflight:
         raise ValueError("windows-release.yml preflight missing Store identity/version check")
 
-    if not re.search(r"runs-on:\s*(windows-latest|windows-2025)\b", rel_jobs["build-x64"]):
-        raise ValueError("windows-release.yml build-x64 must run on windows-latest or windows-2025")
+    if not re.search(r"runs-on:\s*windows-2025\b", rel_jobs["build-x64"]):
+        raise ValueError("windows-release.yml build-x64 must run on pinned windows-2025")
     if not re.search(r"runs-on:\s*windows-11-arm\b", rel_jobs["build-arm64"]):
         raise ValueError("windows-release.yml build-arm64 must run on windows-11-arm")
 
@@ -3116,7 +3139,7 @@ def run_test_suite(root: Path, milestone: str) -> dict[str, dict[str, Any]]:
 
     def t1_f02_01() -> str:
         check_csproj_and_aot_contracts(root)
-        return ".NET 10 LTS + WinAppSDK 1.8 + AOT/WAE/Icon + Microsoft.WindowsAppRuntime.1.8 verified"
+        return ".NET 10 LTS + WinAppSDK 2.x + AOT/WAE/Icon + Microsoft.WindowsAppRuntime.2 verified"
 
     def t1_f02_02() -> str:
         check_csproj_and_aot_contracts(root)
@@ -3127,7 +3150,7 @@ def run_test_suite(root: Path, milestone: str) -> dict[str, dict[str, Any]]:
             t = Path(tmp)
             cases = (
                 ("a", "ui-winui3-fluent2/TotalDrop.WinUI.csproj", "net10.0-windows10.0.26100.0", "net9.0-windows10.0.26100.0", ("net9.0",)),
-                ("b", "ui-winui3-fluent2/TotalDrop.WinUI.csproj", "1.8.", "1.7.", ("1.7",)),
+                ("b", "ui-winui3-fluent2/TotalDrop.WinUI.csproj", r'(Include="Microsoft\.WindowsAppSDK"\s+Version=")2\.[^"]+(")', r"\g<1>1.8.260921001\g<2>", ("1.8",)),
                 ("c", "ui-winui3-fluent2/TotalDrop.WinUI.csproj", "<InvariantGlobalization>false</InvariantGlobalization>", "<InvariantGlobalization>true</InvariantGlobalization>", ("InvariantGlobalization",)),
                 ("d", "ui-winui3-fluent2/TotalDrop.WinUI.csproj", "<PublishAot>true</PublishAot>", "<PublishAot>false</PublishAot>", ("PublishAot",)),
             )
@@ -3136,8 +3159,13 @@ def run_test_suite(root: Path, milestone: str) -> dict[str, dict[str, Any]]:
                 _copy_lightweight_tree(root, d, m1_light_paths)
                 f = d / rel
                 txt = f.read_text(encoding="utf-8")
-                assert old in txt, f"{old} not found in {rel}"
-                f.write_text(txt.replace(old, new, 1), encoding="utf-8")
+                if tag == "b":
+                    mutated, count = re.subn(old, new, txt, count=1)
+                    assert count == 1, f"{old} not found in {rel}"
+                    f.write_text(mutated, encoding="utf-8")
+                else:
+                    assert old in txt, f"{old} not found in {rel}"
+                    f.write_text(txt.replace(old, new, 1), encoding="utf-8")
                 _expect_fail_proc(_run_self_on(d, "M1"), f"T2-F02-02({tag})", toks)
         return "all 4 csproj/manifest AOT & SDK regressions caught"
 

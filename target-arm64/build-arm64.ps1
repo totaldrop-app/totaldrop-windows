@@ -829,9 +829,10 @@ try {
     $publishArgs = @(
         "publish",
         "TotalDrop.WinUI.csproj",
-        "-r", "win-arm64",
         "-c", "Release",
         "-p:Platform=ARM64",
+        "-p:RuntimeIdentifier=win-arm64",
+        "-p:RestoreLockedMode=true",
         "-p:PublishAot=true",
         "-p:WindowsAppSDKSelfContained=false",
         "-p:AssemblyVersion=$Version",

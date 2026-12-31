@@ -505,11 +505,11 @@ function Read-MsixManifestMetadata {
     } else {
         "totaldrop-winui.exe"
     }
-    $depNode = $doc.SelectSingleNode("/appx:Package/appx:Dependencies/appx:PackageDependency[@Name='Microsoft.WindowsAppRuntime.1.8']", $nsm)
+    $depNode = $doc.SelectSingleNode("/appx:Package/appx:Dependencies/appx:PackageDependency[@Name='Microsoft.WindowsAppRuntime.2']", $nsm)
     $rtMinRaw = if ($null -ne $depNode -and -not [string]::IsNullOrWhiteSpace($depNode.GetAttribute("MinVersion"))) {
         [string]$depNode.GetAttribute("MinVersion")
     } else {
-        "8000.994.2142.0"
+        "2.7.2.0"
     }
     return [PSCustomObject]@{
         IdentityName      = $identityName
@@ -1452,7 +1452,7 @@ assert v['app_version'] == sys.argv[2] and v['core_version'] == '0.2.0-beta.6' a
                 $depPaths = @(Resolve-ExistingAbsolutePath -Path $RuntimeDepMsix -Label "WindowsAppRuntime dependency MSIX")
             }
             else {
-                $installedRt = @(Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.1.8" -ErrorAction SilentlyContinue |
+                $installedRt = @(Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2" -ErrorAction SilentlyContinue |
                     Where-Object {
                         ([string]$_.Architecture).ToLowerInvariant() -eq $manifestMeta.Architecture -and
                         ([version]$_.Version -ge $manifestMeta.RuntimeMinVersion)
@@ -1476,12 +1476,12 @@ assert v['app_version'] == sys.argv[2] and v['core_version'] == '0.2.0-beta.6' a
                             $rawVerDirs = @(Get-ChildItem -LiteralPath $pkgRoot -Directory -ErrorAction SilentlyContinue)
                             $verDirs = @(Sort-VersionDirsDesc -Dirs $rawVerDirs -AllowPrerelease $true -AllowThreePart $true)
                             foreach ($verDir in $verDirs) {
-                                $directCand = Join-Path $verDir.FullName "tools\MSIX\$ridSegment\Microsoft.WindowsAppRuntime.1.8.msix"
+                                $directCand = Join-Path $verDir.FullName "tools\MSIX\$ridSegment\Microsoft.WindowsAppRuntime.2.msix"
                                 if (Test-Path -LiteralPath $directCand -PathType Leaf) {
                                     $discoveredRt = $directCand
                                     break
                                 }
-                                $fallbackCand = @(Get-ChildItem -LiteralPath $verDir.FullName -Recurse -File -Filter "Microsoft.WindowsAppRuntime.1.8.msix" -ErrorAction SilentlyContinue |
+                                $fallbackCand = @(Get-ChildItem -LiteralPath $verDir.FullName -Recurse -File -Filter "Microsoft.WindowsAppRuntime.2.msix" -ErrorAction SilentlyContinue |
                                     Where-Object { $_.Directory.Name -eq $ridSegment }) | Select-Object -First 1
                                 if ($null -ne $fallbackCand) {
                                     $discoveredRt = $fallbackCand.FullName
@@ -1492,7 +1492,7 @@ assert v['app_version'] == sys.argv[2] and v['core_version'] == '0.2.0-beta.6' a
                         }
                     }
                     if ([string]::IsNullOrWhiteSpace($discoveredRt)) {
-                        throw "Microsoft.WindowsAppRuntime.1.8 ($($manifestMeta.Architecture) >= $($manifestMeta.RuntimeMinVersion)) is not installed and was not found in NuGet cache; pass -RuntimeDepMsix."
+                        throw "Microsoft.WindowsAppRuntime.2 ($($manifestMeta.Architecture) >= $($manifestMeta.RuntimeMinVersion)) is not installed and was not found in NuGet cache; pass -RuntimeDepMsix."
                     }
                     $depPaths = @((Resolve-Path -LiteralPath $discoveredRt).Path)
                 }

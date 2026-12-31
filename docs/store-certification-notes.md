@@ -13,7 +13,7 @@ Related documentation:
 
 ## 1. Restricted Capability Justification: `rescap:runFullTrust` (Microsoft Store Policy 10.6)
 
-TotalDrop is a free, open-source (`GPL-3.0-or-later`), end-to-end encrypted peer-to-peer file and plain-text transfer application for Windows 11 (`x64` and `ARM64`), built with WinUI 3 (`.NET 10` Native AOT) and a native Rust transfer and cryptography engine (`totaldrop_windows_ffi.dll`, where all cryptographic, protocol, and core transfer crates enforce `#![forbid(unsafe_code)]`).
+TotalDrop is a free, open-source (`GPL-3.0-or-later`), end-to-end encrypted peer-to-peer file and plain-text transfer application for Windows 11 24H2 (build 26100) or later (`x64` and `ARM64`; Windows 10 and Windows 11 21H2–23H2 are excluded), built with WinUI 3 (`.NET 10` Native AOT) and a native Rust transfer and cryptography engine (`totaldrop_windows_ffi.dll`, where all cryptographic, protocol, and core transfer crates enforce `#![forbid(unsafe_code)]`).
 
 TotalDrop declares `<rescap:Capability Name="runFullTrust" />` strictly because of four required desktop integration capabilities that are unavailable inside an AppContainer sandbox:
 
@@ -68,7 +68,7 @@ TotalDrop requires **no account, no login, no credentials, no phone number, no e
 
 TotalDrop contains **zero self-updating logic**:
 - It has no built-in auto-updater, no background update-check task, and no code path that downloads or executes external binaries, installers, or scripts.
-- All application updates and `Microsoft.WindowsAppRuntime.1.8` framework updates are delivered exclusively through the Microsoft Store.
+- All application updates and `Microsoft.WindowsAppRuntime.2` framework updates are delivered exclusively through the Microsoft Store.
 
 ---
 

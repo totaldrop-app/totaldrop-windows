@@ -253,7 +253,7 @@
       "milestone": "M4",
       "env": "windows-interactive-wack",
       "status": "WINDOWS_ONLY_READY",
-      "preconditions": "Interactive Windows 11 desktop (>= 1024x768, UAC enabled) with Microsoft.WindowsAppRuntime.1.8 provisioned and TotalDrop-1.0.1.0.msixbundle + TotalDrop-1.0.2.0.msixbundle + TotalDrop-1.0.2.0.msixupload staged.",
+      "preconditions": "Interactive Windows 11 desktop (>= 1024x768, UAC enabled) with Microsoft.WindowsAppRuntime.2 provisioned and TotalDrop-1.0.1.0.msixbundle + TotalDrop-1.0.2.0.msixbundle + TotalDrop-1.0.2.0.msixupload staged.",
       "inputs": "(1) Install TotalDrop-1.0.1.0.msixbundle, verify Private UDP firewall rule, save custom loopback server 'ws://127.0.0.1:4510' & privacy_relay_only=true in settings.json, complete 128 KiB loopback file transfer; (2) in-place upgrade to TotalDrop-1.0.2.0.msixbundle; (3) verify .msixupload .appxsym PDB CodeView GUIDs match packaged binaries; (4) run tools/run-wack.ps1 on 1.0.2.0; (5) Remove-AppxPackage and audit cleanup.",
       "exact_oracle": "Step 1 BLAKE3 matches 100% under exact 1 Private inbound UDP rule; Step 2 upgrade exits 0 preserving settings.json verbatim with exact 1 firewall rule (0 duplicates); Step 3 CodeView PDB GUIDs match 100%; Step 4 WACK OVERALL_RESULT='PASS' (>= 1 PASS <TEST>, 0 failed tests); Step 5 uninstall leaves 0 orphaned firewall rules, COM registrations, or certs.",
       "verification_evidence_required": "Complete Flight #1 -> Flight #2 upgrade, settings.json, CodeView PDB GUID, WACK XML, and uninstall cleanup archive."

@@ -30,12 +30,12 @@
   <Dependencies>
     <TargetDeviceFamily
       Name="Windows.Desktop"
-      MinVersion="10.0.19041.0"
+      MinVersion="10.0.26100.0"
       MaxVersionTested="10.0.26100.0" />
-    <!-- Windows App SDK 1.8 Store-managed framework package (WindowsAppSDKSelfContained=false) -->
+    <!-- Windows App SDK 2.x Store-managed framework package (WindowsAppSDKSelfContained=false) -->
     <PackageDependency
-      Name="Microsoft.WindowsAppRuntime.1.8"
-      MinVersion="8000.994.2142.0"
+      Name="Microsoft.WindowsAppRuntime.2"
+      MinVersion="2.7.2.0"
       Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
   </Dependencies>
 
