@@ -9,6 +9,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using TotalDrop.WinUI.Services;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.SafeDirectories)]
+
 namespace TotalDrop.WinUI.Interop;
 
 /// <summary>
@@ -331,7 +333,7 @@ public sealed record RouterDecisionDto(
     uint? InitiatorPid = null);
 
 /// <summary>
-/// DTO for Kose mark animation state emitted by <c>WinUiBridgeMessage::MarkAnimationState</c>.
+/// DTO for Beam Drop mark animation state emitted by <c>WinUiBridgeMessage::MarkAnimationState</c>.
 /// </summary>
 public sealed record MarkAnimationStateDto(
     bool Animate,
@@ -514,7 +516,7 @@ public static partial class NativeBridge
     }
 
     // -----------------------------------------------------------------------
-    // Phase 1 C ABI Exports (6 symbols)
+    // Phase 1 C ABI Exports (7 symbols)
 
     [LibraryImport(BridgeDll, EntryPoint = "totaldrop_win_string_free")]
     public static partial void FreeBridgeString(nint ptr);
@@ -598,7 +600,7 @@ public static partial class NativeBridge
     public static partial int Shutdown(uint timeoutMs);
 
     // -----------------------------------------------------------------------
-    // Phase 3 C ABI Exports (7 single-window IPC router symbols -> 31 cumulative)
+    // Phase 3 C ABI Exports (7 single-window IPC router symbols -> 32 cumulative)
 
     [LibraryImport(BridgeDll, EntryPoint = "totaldrop_win_router_create", StringMarshalling = StringMarshalling.Utf8)]
     public static partial ulong RouterCreate(

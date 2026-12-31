@@ -19,6 +19,7 @@
 //! - Interior NUL bytes are stripped before constructing [`CString`] buffers so
 //!   serialization never fails or truncates mid-payload.
 
+mod gateway;
 mod quit;
 mod router;
 mod sessions;
@@ -458,7 +459,7 @@ const fn activation_error_kind(err: &ActivationError) -> &'static str {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 1 Exports (6 symbols — preserved verbatim)
+// Phase 1 Exports (7 symbols — preserved verbatim)
 
 /// Frees a UTF-8 JSON string previously returned by any `totaldrop_win_*`
 /// function in this library.
@@ -478,7 +479,13 @@ pub unsafe extern "C" fn totaldrop_win_string_free(ptr: *mut c_char) {
         // SAFETY: Caller guarantees `ptr` is a live pointer allocated via
         // `CString::into_raw` by this library and freed at most once.
         let owned = unsafe { CString::from_raw(ptr) };
-        drop(owned);
+        let mut bytes = owned.into_bytes_with_nul();
+        for b in &mut bytes {
+            // SAFETY: `b` points to a live, aligned, exclusively owned byte.
+            unsafe { ptr::write_volatile(b, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        drop(bytes);
     }));
 }
 
@@ -625,7 +632,7 @@ pub unsafe extern "C" fn totaldrop_win_code_qr_json(raw_code: *const c_char) -> 
             .map(|c| if *c == qrcode::Color::Dark { '1' } else { '0' })
             .collect();
         serialize_or_error(&QrCodeDto {
-            uri: validated.web_uri,
+            uri: validated.web_uri.clone(),
             side,
             modules,
         })
@@ -1330,6 +1337,9 @@ pub unsafe extern "C" fn totaldrop_win_send_text_start(
         };
 
         let localizer = build_localizer(langs_opt, region_opt);
+        if u64::try_from(text_str.len()).unwrap_or(u64::MAX) > totaldrop_core::MAX_TEXT {
+            return sessions::start_send_text_too_long(localizer);
+        }
         sessions::start_send_text(ffi_cfg.into_bridge_config(), text_str.to_owned(), localizer)
     })
 }
@@ -1478,7 +1488,7 @@ pub extern "C" fn totaldrop_win_shutdown(timeout_ms: u32) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3 Exports (7 single-window IPC router symbols -> 31 cumulative)
+// Phase 3 Exports (7 single-window IPC router symbols -> 32 cumulative)
 
 fn router_error_json(err: RouterCallError) -> *mut c_char {
     match err {

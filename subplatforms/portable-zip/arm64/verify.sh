@@ -25,7 +25,20 @@ fi
 ART_DIR="${1:?usage: verify.sh [--check-recipe | <artifact-dir>]}"
 [ -f "$ART_DIR/TotalDrop-0.1.0-beta.1-portable-arm64.zip" ] || { echo "missing artifact $ART_DIR/TotalDrop-0.1.0-beta.1-portable-arm64.zip" >&2; exit 1; }
 [ -s "$ART_DIR/TotalDrop-0.1.0-beta.1-portable-arm64.zip" ] || { echo "empty artifact $ART_DIR/TotalDrop-0.1.0-beta.1-portable-arm64.zip" >&2; exit 1; }
-[ -f "$ART_DIR/SHA256SUMS" ] || { echo "missing $ART_DIR/SHA256SUMS" >&2; exit 1; }
+ARTIFACT_NAME="TotalDrop-0.1.0-beta.1-portable-arm64.zip"
+[ -s "$ART_DIR/SHA256SUMS" ] || { echo "missing or empty $ART_DIR/SHA256SUMS" >&2; exit 1; }
+if tr -d '\r' <"$ART_DIR/SHA256SUMS" | grep -Eqv '^[0-9a-f]{64} [ *][^/\\[:space:]]+$'; then
+  echo "invalid entry in $ART_DIR/SHA256SUMS" >&2
+  exit 1
+fi
+if tr -d '\r' <"$ART_DIR/SHA256SUMS" | grep -Eq '\.\.'; then
+  echo "traversal sequence in $ART_DIR/SHA256SUMS" >&2
+  exit 1
+fi
+if ! tr -d '\r' <"$ART_DIR/SHA256SUMS" | awk '{print substr($0, 67)}' | grep -Fxq "$ARTIFACT_NAME"; then
+  echo "SHA256SUMS missing expected artifact $ARTIFACT_NAME" >&2
+  exit 1
+fi
 (cd "$ART_DIR" && sha256sum -c SHA256SUMS)
 resolve_python() {
   for py_cand in python3 python py; do
@@ -101,8 +114,19 @@ with zipfile.ZipFile(archive, "r") as zf:
     bad = zf.testzip()
     if bad is not None:
         raise SystemExit(f"error: corrupt ZIP entry {bad}")
-    names = zf.namelist()
+    infos = zf.infolist()
+    names = [info.filename for info in infos]
     if not names or "BUILD_METADATA.txt" not in names:
         raise SystemExit(f"error: ZIP archive missing BUILD_METADATA.txt (entries={names})")
+    for info in infos:
+        entry = info.filename
+        if (
+            entry.startswith(("/", "\\"))
+            or ".." in entry.replace("\\", "/").split("/")
+            or (len(entry) >= 2 and entry[1] == ":" and entry[0].isalpha())
+        ):
+            raise SystemExit(f"error: unsafe ZIP entry path: {entry!r}")
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            raise SystemExit(f"error: refusing symlink entry in ZIP archive: {entry!r}")
 PY
 echo "artifact verified: $ART_DIR/TotalDrop-0.1.0-beta.1-portable-arm64.zip"

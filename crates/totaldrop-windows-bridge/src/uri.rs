@@ -111,7 +111,7 @@ impl From<CodeError> for UriValidationError {
 
 /// A validated TotalDrop transfer code ready for WinUI 3 display, Narrator
 /// screen-reader output, and `totaldrop-core` rendezvous connection.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ValidatedCode {
     /// Mailbox nameplate integer (`> 0`).
     pub nameplate: u32,
@@ -129,6 +129,214 @@ pub struct ValidatedCode {
     pub protocol_uri: String,
     /// Canonical web handoff URI (`"https://totaldrop.app/r#7-harbor-rocket"`).
     pub web_uri: String,
+}
+
+impl core::fmt::Debug for ValidatedCode {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ValidatedCode")
+            .field("word_count", &self.word_count)
+            .field("code", &"[REDACTED]")
+            .finish()
+    }
+}
+
+fn scrub_string(s: &mut String) {
+    let len = s.len();
+    if len > 0 {
+        s.replace_range(.., &"0".repeat(len));
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        s.clear();
+    }
+}
+
+impl Drop for ValidatedCode {
+    fn drop(&mut self) {
+        self.nameplate = 0;
+        self.word_count = 0;
+        scrub_string(&mut self.display_english);
+        scrub_string(&mut self.canonical);
+        scrub_string(&mut self.ltr_isolated);
+        scrub_string(&mut self.protocol_uri);
+        scrub_string(&mut self.web_uri);
+    }
+}
+
+fn is_invisible_format_char(ch: char) -> bool {
+    let cp = u32::from(ch);
+    totaldrop_proto::INVISIBLE_FORMAT
+        .iter()
+        .any(|(start, end)| (*start..=*end).contains(&cp))
+}
+
+fn normalize_ascii_digit(ch: char) -> char {
+    match ch {
+        '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}' => {
+            char::from_digit(u32::from(ch) & 0xF, 10).unwrap_or(ch)
+        }
+        _ => ch,
+    }
+}
+
+fn lookup_word_index(token: &str) -> Result<u16, CodeError> {
+    match TransferCode::parse(&format!("1-{token}-harbor")) {
+        Ok(code) => code
+            .canonical()
+            .split('-')
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .ok_or_else(|| CodeError::UnknownWord(token.to_owned())),
+        Err(CodeError::UnknownWord(bad)) => Err(CodeError::UnknownWord(bad)),
+        Err(_) => Err(CodeError::UnknownWord(token.to_owned())),
+    }
+}
+
+struct OversizedTokenState {
+    preview: String,
+    preview_chars: usize,
+    truncated: bool,
+    all_digits: bool,
+    has_any_digit: bool,
+    sig_digits: String,
+}
+
+impl OversizedTokenState {
+    const MAX_PREVIEW_CHARS: usize = 256;
+    const MAX_SIG_DIGITS: usize = 11;
+
+    fn new() -> Self {
+        Self {
+            preview: String::with_capacity(Self::MAX_PREVIEW_CHARS),
+            preview_chars: 0,
+            truncated: false,
+            all_digits: true,
+            has_any_digit: false,
+            sig_digits: String::with_capacity(Self::MAX_SIG_DIGITS),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.preview.clear();
+        self.preview_chars = 0;
+        self.truncated = false;
+        self.all_digits = true;
+        self.has_any_digit = false;
+        self.sig_digits.clear();
+    }
+
+    fn push(&mut self, raw: char) {
+        let ch = normalize_ascii_digit(raw);
+        if self.preview_chars < Self::MAX_PREVIEW_CHARS {
+            for lower in ch.to_lowercase() {
+                if self.preview_chars < Self::MAX_PREVIEW_CHARS {
+                    self.preview.push(lower);
+                    self.preview_chars = self.preview_chars.saturating_add(1);
+                } else {
+                    self.truncated = true;
+                    break;
+                }
+            }
+        } else {
+            self.truncated = true;
+        }
+        if ch.is_ascii_digit() {
+            self.has_any_digit = true;
+            if (!self.sig_digits.is_empty() || ch != '0')
+                && self.sig_digits.len() < Self::MAX_SIG_DIGITS
+            {
+                self.sig_digits.push(ch);
+            }
+        } else {
+            self.all_digits = false;
+        }
+    }
+
+    fn parse_nameplate(&self) -> Result<u32, CodeError> {
+        if !self.all_digits || !self.has_any_digit || self.sig_digits.is_empty() {
+            return Err(CodeError::BadNameplate);
+        }
+        self.sig_digits
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or(CodeError::BadNameplate)
+    }
+
+    fn parse_word(&self) -> Result<u16, CodeError> {
+        if self.all_digits && self.has_any_digit {
+            let num = if self.sig_digits.is_empty() {
+                Some(0u16)
+            } else if self.sig_digits.len() <= 4 {
+                self.sig_digits.parse::<u16>().ok().filter(|i| *i < 2048)
+            } else {
+                None
+            };
+            return num.ok_or_else(|| CodeError::UnknownWord(self.preview.clone()));
+        }
+        if self.truncated {
+            return Err(CodeError::UnknownWord(self.preview.clone()));
+        }
+        lookup_word_index(&self.preview)
+    }
+}
+
+/// Parses an oversized (`> MAX_LINK_BYTES`) plain code with O(1) heap storage:
+/// leading zeros on numeric tokens are folded without truncation, oversized
+/// nameplates/words are rejected rather than truncated to a different mailbox,
+/// and all trailing tokens are validated so `UnknownWord` wins over
+/// `WrongWordCount` just like [`TransferCode::parse`].
+fn parse_bounded_oversized_input(input: &str) -> Result<TransferCode, CodeError> {
+    let mut nameplate: Option<u32> = None;
+    let mut words: Vec<u16> = Vec::with_capacity(3);
+    let mut word_count: usize = 0;
+    let mut in_token = false;
+    let mut tok = OversizedTokenState::new();
+
+    for ch in input.chars() {
+        if is_invisible_format_char(ch) {
+            continue;
+        }
+        if ch == '-' || ch.is_whitespace() {
+            if in_token {
+                if nameplate.is_none() {
+                    nameplate = Some(tok.parse_nameplate()?);
+                } else {
+                    let idx = tok.parse_word()?;
+                    if words.len() < 3 {
+                        words.push(idx);
+                    }
+                    word_count = word_count.saturating_add(1);
+                }
+                tok.clear();
+                in_token = false;
+            }
+            continue;
+        }
+        in_token = true;
+        tok.push(ch);
+    }
+
+    if in_token {
+        if nameplate.is_none() {
+            nameplate = Some(tok.parse_nameplate()?);
+        } else {
+            let idx = tok.parse_word()?;
+            if words.len() < 3 {
+                words.push(idx);
+            }
+            word_count = word_count.saturating_add(1);
+        }
+    }
+
+    let Some(np) = nameplate else {
+        return Err(CodeError::BadNameplate);
+    };
+    if !(2..=3).contains(&word_count) {
+        return Err(CodeError::WrongWordCount);
+    }
+    let joined = words
+        .iter()
+        .fold(np.to_string(), |acc, idx| format!("{acc}-{idx}"));
+    TransferCode::parse(&joined)
 }
 
 impl ValidatedCode {
@@ -221,16 +429,14 @@ impl ValidatedCode {
         // Inputs > MAX_LINK_BYTES cannot be valid links; inspect only the leading
         // non-invisible prefix without cloning multi-MiB payloads before parsing.
         let mut head = String::with_capacity(32);
-        let mut utf8_buf = [0u8; 4];
         for ch in input.chars() {
             if head.is_empty() && ch.is_whitespace() {
                 continue;
             }
-            let stripped = totaldrop_proto::strip_invisible_format(ch.encode_utf8(&mut utf8_buf));
-            if stripped.is_empty() {
+            if is_invisible_format_char(ch) {
                 continue;
             }
-            head.push_str(&stripped);
+            head.push(ch);
             if head.len() >= 16 {
                 break;
             }
@@ -241,7 +447,7 @@ impl ValidatedCode {
         if has_activation_scheme_prefix(&head) {
             return Err(UriValidationError::InvalidActivationLink);
         }
-        let code = TransferCode::parse(input)?;
+        let code = parse_bounded_oversized_input(input)?;
         Ok(Self::from_proto(&code))
     }
 
@@ -463,6 +669,46 @@ mod tests {
         assert_eq!(
             clip_upper_r.as_ref().map(|c| c.display_english.as_str()),
             Ok("7-harbor-rocket")
+        );
+    }
+
+    #[test]
+    fn validated_code_debug_redacts_secret_words() {
+        let vc = ValidatedCode::from_user_input("7-harbor-rocket");
+        assert!(vc.is_ok(), "expected Ok, got {vc:?}");
+        let dbg = format!("{vc:?}");
+        assert!(!dbg.contains("harbor"), "Debug leaked word: {dbg}");
+        assert!(!dbg.contains("rocket"), "Debug leaked word: {dbg}");
+        assert!(dbg.contains("[REDACTED]"), "Debug missing redaction: {dbg}");
+    }
+
+    #[test]
+    fn oversized_plain_code_preserves_numeric_and_error_semantics() {
+        // Leading zeros on nameplate and word index exceeding MAX_LINK_BYTES preserve exact identity.
+        let padded_valid = format!("{}7-{}840-rocket", "0".repeat(1200), "0".repeat(300));
+        let parsed = ValidatedCode::from_user_input(&padded_valid);
+        assert_eq!(
+            parsed.as_ref().map(|c| c.display_english.as_str()),
+            Ok("7-harbor-rocket")
+        );
+
+        // Overflowing nameplate must NOT truncate to a valid prefix mailbox.
+        let overflow_np = format!("1{}-harbor-rocket", "0".repeat(1200));
+        assert_eq!(
+            ValidatedCode::from_user_input(&overflow_np),
+            Err(UriValidationError::BadNameplate)
+        );
+
+        // Unknown word past the 5th token wins over WrongWordCount.
+        let trailing_bad = format!(
+            "{}7-harbor-rocket-harbor-rocket-harbor-notaword",
+            "0".repeat(1100)
+        );
+        assert_eq!(
+            ValidatedCode::from_user_input(&trailing_bad),
+            Err(UriValidationError::UnknownWord {
+                word: "notaword".to_owned(),
+            })
         );
     }
 }

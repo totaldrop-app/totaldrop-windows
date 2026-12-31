@@ -16,6 +16,8 @@ use totaldrop_windows_bridge::{
 
 use crate::{FFI_ERR_INTERNAL, FFI_ERR_INVALID_HANDLE, FFI_OK};
 
+const MAX_LIVE_ROUTERS: usize = 64;
+
 static NEXT_ROUTER_ID: AtomicU64 = AtomicU64::new(1);
 
 static ROUTERS: LazyLock<Mutex<HashMap<u64, Arc<Mutex<WinUiWindowRouter>>>>> =
@@ -123,11 +125,14 @@ pub(crate) fn create_router(
     app_version: &str,
     animations_enabled: bool,
 ) -> u64 {
-    let router = WinUiWindowRouter::new(session_id, localizer, app_version, animations_enabled);
-    let id = next_router_id();
     let Ok(mut guard) = ROUTERS.lock() else {
         return 0;
     };
+    if guard.len() >= MAX_LIVE_ROUTERS {
+        return 0;
+    }
+    let router = WinUiWindowRouter::new(session_id, localizer, app_version, animations_enabled);
+    let id = next_router_id();
     guard.insert(id, Arc::new(Mutex::new(router)));
     id
 }

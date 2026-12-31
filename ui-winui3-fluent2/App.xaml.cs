@@ -105,7 +105,14 @@ public partial class App : Application
             _pendingRedirectedActivations = null;
         }
 
-        StartExplorerNamedPipeListener(window.SessionId);
+        if (window.HasResolvedSession && window.HasActiveRouter)
+        {
+            StartExplorerNamedPipeListener(window.SessionId);
+        }
+        else
+        {
+            Debug.WriteLine("IPC listener not started: Windows session ID or native router unavailable.");
+        }
         try
         {
             await DispatchActivationAsync(activated, isRedirected: false);
@@ -145,7 +152,7 @@ public partial class App : Application
             if (OperatingSystem.IsWindows()
                 && !NativeBridge.ProcessIdToSessionId((uint)Environment.ProcessId, out sessionId))
             {
-                sessionId = 0;
+                return false;
             }
 
             string pipeName = $@"LOCAL\app.totaldrop.TotalDrop.v1.{sessionId}";

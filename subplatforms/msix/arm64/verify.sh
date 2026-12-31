@@ -26,7 +26,19 @@ ART_DIR="${1:?usage: verify.sh [--check-recipe | <artifact-dir>]}"
 MSIX_PATH="$ART_DIR/$ARTIFACT_NAME"
 [ -f "$MSIX_PATH" ] || { echo "missing artifact $MSIX_PATH" >&2; exit 1; }
 [ -s "$MSIX_PATH" ] || { echo "empty artifact $MSIX_PATH" >&2; exit 1; }
-[ -f "$ART_DIR/SHA256SUMS" ] || { echo "missing $ART_DIR/SHA256SUMS" >&2; exit 1; }
+[ -s "$ART_DIR/SHA256SUMS" ] || { echo "missing or empty $ART_DIR/SHA256SUMS" >&2; exit 1; }
+if tr -d '\r' <"$ART_DIR/SHA256SUMS" | grep -Eqv '^[0-9a-f]{64} [ *][^/\\[:space:]]+$'; then
+  echo "invalid entry in $ART_DIR/SHA256SUMS" >&2
+  exit 1
+fi
+if tr -d '\r' <"$ART_DIR/SHA256SUMS" | grep -Eq '\.\.'; then
+  echo "traversal sequence in $ART_DIR/SHA256SUMS" >&2
+  exit 1
+fi
+if ! tr -d '\r' <"$ART_DIR/SHA256SUMS" | awk '{print substr($0, 67)}' | grep -Fxq "$ARTIFACT_NAME"; then
+  echo "SHA256SUMS missing expected artifact $ARTIFACT_NAME" >&2
+  exit 1
+fi
 (cd "$ART_DIR" && sha256sum -c SHA256SUMS)
 
 resolve_python() {
@@ -104,7 +116,18 @@ with zipfile.ZipFile(msix, "r") as zf:
     bad = zf.testzip()
     if bad is not None:
         raise SystemExit(f"error: corrupt ZIP entry {bad}")
-    names = set(zf.namelist())
+    infos = zf.infolist()
+    for info in infos:
+        entry = info.filename
+        if (
+            entry.startswith(("/", "\\"))
+            or ".." in entry.replace("\\", "/").split("/")
+            or (len(entry) >= 2 and entry[1] == ":" and entry[0].isalpha())
+        ):
+            raise SystemExit(f"error: unsafe MSIX ZIP entry path: {entry!r}")
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            raise SystemExit(f"error: refusing symlink entry in MSIX archive: {entry!r}")
+    names = {info.filename for info in infos}
     required = {
         "AppxManifest.xml",
         "AppxBlockMap.xml",

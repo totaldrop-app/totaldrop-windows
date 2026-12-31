@@ -15,8 +15,7 @@ use totaldrop_core::{Error as CoreError, Event, IncomingOffer, MAX_TEXT, TEXT_FI
 use totaldrop_windows_bridge::{
     BridgeNetworkConfig, LocalizedTransferError, RegionalPercent, SanitizedPeerText,
     TransferViewEvent, ValidatedCode, WindowsCancellationToken, WindowsLocalizer,
-    check_windows_destination, connect_windows_receive, prepare_windows_send,
-    prepare_windows_text_send, sanitize_peer_filename, sanitize_peer_text,
+    check_windows_destination, sanitize_peer_filename, sanitize_peer_text,
 };
 
 use crate::quit::{self, STOPPING, TRANSFERS};
@@ -262,13 +261,18 @@ impl SessionEntry {
     }
 }
 
+const MAX_LIVE_SESSIONS: usize = 1024;
+
 fn alloc_session(localizer: WindowsLocalizer) -> Option<(u64, Arc<SessionEntry>)> {
+    let mut table = SESSIONS.lock().ok()?;
+    if table.len() >= MAX_LIVE_SESSIONS {
+        return None;
+    }
     let mut sid = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     if sid == 0 {
         sid = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     }
     let entry = SessionEntry::new(localizer);
-    let mut table = SESSIONS.lock().ok()?;
     table.insert(sid, Arc::clone(&entry));
     Some((sid, entry))
 }
@@ -600,13 +604,22 @@ pub(crate) fn start_send_files(
             return;
         }
 
-        let prepared = match prepare_windows_send(&cfg, &paths, &entry.cancel).await {
-            Ok(p) => p,
-            Err(err) => {
-                let localized =
-                    LocalizedTransferError::from_core_error(&err, &entry.localizer, true);
-                entry.finish_with(SessionEvent::from_localized_error(localized));
-                return;
+        let prepared = {
+            let mut opts = cfg.to_send_options();
+            crate::gateway::apply_windows_gateway(&mut opts.paths, cfg.privacy_relay_only);
+            let res = tokio::select! {
+                biased;
+                () = entry.cancel.wait_cancelled() => Err(CoreError::Stopped),
+                r = totaldrop_core::PreparedSend::new(&opts, paths.clone()) => r,
+            };
+            match res {
+                Ok(p) => p,
+                Err(err) => {
+                    let localized =
+                        LocalizedTransferError::from_core_error(&err, &entry.localizer, true);
+                    entry.finish_with(SessionEvent::from_localized_error(localized));
+                    return;
+                }
             }
         };
 
@@ -673,6 +686,17 @@ pub(crate) fn start_send_files(
     sid
 }
 
+/// Allocates a failed session reporting localized `text_too_long` without
+/// copying an oversized UTF-8 payload onto the heap.
+pub(crate) fn start_send_text_too_long(localizer: WindowsLocalizer) -> u64 {
+    let Some((sid, entry)) = alloc_session(localizer) else {
+        return 0;
+    };
+    let localized = LocalizedTransferError::text_too_long(&entry.localizer);
+    entry.finish_with(SessionEvent::from_localized_error(localized));
+    sid
+}
+
 /// Starts an asynchronous plain-text send session (`MAX_TEXT = 1_048_576` UTF-8
 /// bytes) and returns a non-zero monotonic handle.
 pub(crate) fn start_send_text(
@@ -707,14 +731,22 @@ pub(crate) fn start_send_text(
             return;
         }
 
-        let prepared = match prepare_windows_text_send(&cfg, &text, TEXT_FILE, &entry.cancel).await
-        {
-            Ok(p) => p,
-            Err(err) => {
-                let localized =
-                    LocalizedTransferError::from_core_error(&err, &entry.localizer, true);
-                entry.finish_with(SessionEvent::from_localized_error(localized));
-                return;
+        let prepared = {
+            let mut opts = cfg.to_send_options();
+            crate::gateway::apply_windows_gateway(&mut opts.paths, cfg.privacy_relay_only);
+            let res = tokio::select! {
+                biased;
+                () = entry.cancel.wait_cancelled() => Err(CoreError::Stopped),
+                r = totaldrop_core::PreparedSend::text(&opts, &text, TEXT_FILE) => r,
+            };
+            match res {
+                Ok(p) => p,
+                Err(err) => {
+                    let localized =
+                        LocalizedTransferError::from_core_error(&err, &entry.localizer, true);
+                    entry.finish_with(SessionEvent::from_localized_error(localized));
+                    return;
+                }
             }
         };
 
@@ -777,6 +809,21 @@ pub(crate) fn start_send_text(
     sid
 }
 
+fn map_uri_error_to_core(err: totaldrop_windows_bridge::UriValidationError) -> CoreError {
+    use totaldrop_proto::CodeError;
+    use totaldrop_windows_bridge::UriValidationError;
+    let code_err = match err {
+        UriValidationError::WrongWordCount => CodeError::WrongWordCount,
+        UriValidationError::UnknownWord { word } => CodeError::UnknownWord(word),
+        UriValidationError::Empty
+        | UriValidationError::LinkTooLong { .. }
+        | UriValidationError::InvalidActivationLink
+        | UriValidationError::BadNameplate
+        | UriValidationError::NoCodeFoundInText => CodeError::BadNameplate,
+    };
+    CoreError::Code(code_err)
+}
+
 /// Starts an asynchronous receive connection and emits `offer_ready` or
 /// `failed`.
 pub(crate) fn start_receive_connect(
@@ -805,13 +852,40 @@ pub(crate) fn start_receive_connect(
             return;
         }
 
-        let offer = match connect_windows_receive(&cfg, &code_or_uri, &entry.cancel).await {
-            Ok(o) => o,
-            Err(err) => {
-                let localized =
-                    LocalizedTransferError::from_core_error(&err, &entry.localizer, false);
-                entry.finish_with(SessionEvent::from_localized_error(localized));
-                return;
+        let offer = {
+            let validated =
+                match totaldrop_windows_bridge::ValidatedCode::from_user_input(&code_or_uri) {
+                    Ok(v) => v,
+                    Err(uri_err) => {
+                        let core_err = map_uri_error_to_core(uri_err);
+                        let localized = LocalizedTransferError::from_core_error(
+                            &core_err,
+                            &entry.localizer,
+                            false,
+                        );
+                        entry.finish_with(SessionEvent::from_localized_error(localized));
+                        return;
+                    }
+                };
+            let mut opts = cfg.to_receive_options();
+            crate::gateway::apply_windows_gateway(&mut opts.paths, cfg.privacy_relay_only);
+            let res = tokio::select! {
+                biased;
+                () = entry.cancel.wait_cancelled() => Err(CoreError::Stopped),
+                r = totaldrop_core::IncomingOffer::connect_with(
+                    &opts,
+                    &validated.display_english,
+                    entry.cancel.as_core_stop(),
+                ) => r,
+            };
+            match res {
+                Ok(o) => o,
+                Err(err) => {
+                    let localized =
+                        LocalizedTransferError::from_core_error(&err, &entry.localizer, false);
+                    entry.finish_with(SessionEvent::from_localized_error(localized));
+                    return;
+                }
             }
         };
 
@@ -1251,6 +1325,9 @@ mod tests {
     use tokio::sync::{Mutex as AsyncMutex, mpsc};
     use tokio_tungstenite::tungstenite::Message;
     use totaldrop_proto::wire::{ClientMessage, ServerMessage};
+    use totaldrop_windows_bridge::{
+        connect_windows_receive, prepare_windows_send, prepare_windows_text_send,
+    };
 
     use super::*;
 
@@ -1413,7 +1490,9 @@ mod tests {
             Some(path) => prepare_windows_send(&cfg, vec![path], &send_cancel).await?,
             None => prepare_windows_text_send(&cfg, "race-test", TEXT_FILE, &send_cancel).await?,
         };
-        let code = ValidatedCode::from_proto(prepared.code()).display_english;
+        let code = ValidatedCode::from_proto(prepared.code())
+            .display_english
+            .clone();
         let stop = send_cancel.as_core_stop().clone();
         let sender_task = tokio::spawn(async move {
             let noop_events: totaldrop_core::Events = Arc::new(|_| {});
