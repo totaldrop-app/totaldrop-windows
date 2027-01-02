@@ -47,6 +47,9 @@ fn spki(public: &[u8; 32]) -> Vec<u8> {
 }
 
 fn provider() -> Arc<CryptoProvider> {
+    // Outer QUIC TLS only; post-quantum confidentiality lives in Noise XXpsk3 + ML-KEM-768.
+    // Switching to aws-lc-rs requires a dedicated decision record for cross-platform C/CMake (#851).
+    #[allow(deprecated)]
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
@@ -1088,6 +1091,81 @@ pub(crate) mod testing {
             sender_fallback,
             receiver_fallback,
         }
+    }
+
+    /// A sender's and a receiver's connection over a link paced at
+    /// `bytes_per_sec` (#341), modelling a Wi-Fi LAN rate without per-packet
+    /// sleep granularity limits.
+    pub(crate) async fn over_paced_link(
+        bytes_per_sec: u64,
+    ) -> (quinn::Connection, quinn::Connection) {
+        let (ka, kb) = (
+            EndpointKey::generate().unwrap(),
+            EndpointKey::generate().unwrap(),
+        );
+        let sa = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let sb = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let (sender, pa, _) = endpoint(sa, &ka, &kb.public()).unwrap();
+        let (receiver, pb, _) = endpoint(sb, &kb, &ka.public()).unwrap();
+        let (mut a_out, a_in, mut b_out, b_in) =
+            (pa.outgoing, pa.incoming, pb.outgoing, pb.incoming);
+        let (q_tx, mut q_rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(d) = a_out.recv().await {
+                if q_tx.send(d).is_err() {
+                    break;
+                }
+            }
+        });
+        tokio::spawn(async move {
+            let burst = Duration::from_millis(5);
+            let mut next_free: Option<tokio::time::Instant> = None;
+            while let Some(d) = q_rx.recv().await {
+                let now = tokio::time::Instant::now();
+                // Allow 5 ms of Tokio 1 ms timer-wheel slack so sub-millisecond
+                // packet intervals are not rounded up to 1 ms per datagram,
+                // while capping any credit across idle setup gaps to <= 5 ms.
+                let floor = now.checked_sub(burst).unwrap_or(now);
+                let start = next_free.map_or(now, |t| t.max(floor));
+                let tx_ns = u128::from(d.len() as u64)
+                    .saturating_mul(1_000_000_000)
+                    .checked_div(u128::from(bytes_per_sec.max(1)))
+                    .unwrap_or(0);
+                let due = start
+                    .checked_add(Duration::from_nanos(
+                        u64::try_from(tx_ns).unwrap_or(u64::MAX),
+                    ))
+                    .unwrap_or(start);
+                next_free = Some(due);
+                if due > now {
+                    tokio::time::sleep_until(due).await;
+                }
+                let _ = b_in.send(d).await;
+            }
+        });
+        tokio::spawn(async move {
+            while let Some(d) = b_out.recv().await {
+                let _ = a_in.send(d).await;
+            }
+        });
+        let gate = crate::relay::Gate::default();
+        gate.open();
+        let paths = Paths {
+            direct: Vec::new(),
+            relay: Some(gate),
+            relay_only: true,
+        };
+        let wait = Duration::from_secs(10);
+        let recv_side = async {
+            let conn = receiver_connection(&receiver, &paths, wait).await.unwrap();
+            let (mut send, _recv) = conn.open_bi().await.unwrap();
+            send.write_all(b"x").await.unwrap();
+            (conn, send)
+        };
+        let send_side = async { sender_connection(&sender, &paths, wait).await.unwrap() };
+        let ((receiver_conn, _ctl), (sender_conn, _send, _recv)) =
+            tokio::join!(recv_side, send_side);
+        (sender_conn, receiver_conn)
     }
 }
 
@@ -2152,6 +2230,86 @@ mod tests {
             "cut {gone:?}: the transfer took {took:?} after the sender came back \
              ({rerouted} through the relay, {replayed} sent again; sender: {:?})",
             d.sender.stats().path
+        );
+    }
+
+    /// Decision 0018 (step 3) / #32: when the system reports that the active
+    /// network changed, both sides move onto the relay at once instead of
+    /// waiting out `FALLBACK_SILENCE`. Here `silence` is 60 seconds, yet the
+    /// 4 MiB transfer completes well before that once `notify()` fires.
+    #[tokio::test]
+    async fn a_network_change_moves_onto_the_relay_without_waiting_for_silence() {
+        let d = direct().await;
+        let silence = Duration::from_secs(60);
+        let send_change = crate::path::NetworkChange::new();
+        let recv_change = crate::path::NetworkChange::new();
+        let _w1 = crate::path::Watch::spawn_with(
+            &d.sender_fallback,
+            d.sender.clone(),
+            d.send_gate.clone(),
+            silence,
+            Some(send_change.clone()),
+        );
+        let _w2 = crate::path::Watch::spawn_with(
+            &d.receiver_fallback,
+            d.receiver.clone(),
+            d.recv_gate.clone(),
+            silence,
+            Some(recv_change.clone()),
+        );
+        let arrived = send_across(
+            &d,
+            || {
+                d.sender_cut.set(true, true);
+                d.receiver_cut.set(true, true);
+                send_change.notify();
+                recv_change.notify();
+            },
+            Duration::from_secs(10),
+        )
+        .await;
+        assert!(
+            arrived,
+            "the transfer did not move onto the relay on network change"
+        );
+        assert!(d.sender_fallback.moved() && d.receiver_fallback.moved());
+        assert!(d.send_gate.is_open() && d.recv_gate.is_open());
+    }
+
+    /// If the system signals a network change while the direct path still
+    /// carries packets (for instance, a secondary interface changed), the
+    /// side moves back to the direct path as soon as datagrams keep arriving
+    /// after `LATE`.
+    #[tokio::test]
+    async fn a_network_change_while_direct_still_works_comes_back() {
+        let d = direct().await;
+        let send_change = crate::path::NetworkChange::new();
+        let _w = crate::path::Watch::spawn_with(
+            &d.sender_fallback,
+            d.sender.clone(),
+            d.send_gate.clone(),
+            Duration::from_secs(60),
+            Some(send_change.clone()),
+        );
+        send_change.notify();
+        let moved = tokio::time::timeout(Duration::from_secs(5), async {
+            while !d.sender_fallback.moved() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok();
+        assert!(moved, "the sender did not move on network change");
+        let came_back = tokio::time::timeout(Duration::from_secs(10), async {
+            while d.sender_fallback.moved() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .is_ok();
+        assert!(
+            came_back,
+            "the sender stayed on the relay despite direct keep-alives"
         );
     }
 }

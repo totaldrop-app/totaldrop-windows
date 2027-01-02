@@ -165,6 +165,10 @@
     <value>بہت تیزی سے بار بار کوشش کی جا رہی ہے؛ تھوڑا انتظار کریں اور دوبارہ کوشش کریں۔</value>
     <comment>The rendezvous server refused because this address sent too many requests. Same text as cliErrRateLimited</comment>
   </data>
+  <data name="errorRelayLimitExceeded" xml:space="preserve">
+    <value>یہ منتقلی ہوسٹ شدہ ریلے کی حجم کی حد سے زیادہ ہے۔ براہِ راست منتقلی کے لیے رازداری کا موڈ بند کریں، یا خود ہوسٹ کردہ ریلے استعمال کریں۔</value>
+    <comment>Error shown when a transfer requires the hosted relay (e.g. privacy mode or no direct path) and exceeds the hosted relay size limit (ADR 0027)</comment>
+  </data>
   <data name="errorServer" xml:space="preserve">
     <value>TotalDrop سرور تک رسائی نہیں ہو سکی۔ اپنا انٹرنیٹ کنکشن چیک کریں۔</value>
   </data>
@@ -240,6 +244,26 @@
   <data name="openFolder" xml:space="preserve">
     <value>فولڈر کھولیں</value>
   </data>
+  <data name="openLink" xml:space="preserve">
+    <value>لنک کھولیں</value>
+    <comment>Receive result: button shown when the received text is a single web link (#53)</comment>
+  </data>
+  <data name="openLinkBody" xml:space="preserve">
+    <value>نیچے دیا گیا پتہ آپ کے براؤزر میں کھلے گا۔</value>
+    <comment>Confirmation dialog explanation above the full URL before opening a received link (#53)</comment>
+  </data>
+  <data name="openLinkConfirm" xml:space="preserve">
+    <value>کھولیں</value>
+    <comment>Confirmation dialog button that opens the shown URL in the browser (#53)</comment>
+  </data>
+  <data name="openLinkFailed" xml:space="preserve">
+    <value>اس آلے پر کوئی ایپ لنک نہیں کھول سکی۔</value>
+    <comment>Shown when no browser or app handles opening the received web link (#53)</comment>
+  </data>
+  <data name="openLinkTitle" xml:space="preserve">
+    <value>یہ لنک کھولیں؟</value>
+    <comment>Confirmation dialog heading shown with the full URL before opening a received link (#53)</comment>
+  </data>
   <data name="otherPackageFlatpak" xml:space="preserve">
     <value>TotalDrop پہلے ہی Flatpak سے کھلا ہے، اس لیے وہی ونڈو سامنے لائی گئی۔ ایک وقت میں ایک ہی پیکیج استعمال کریں: اسے کھولنے کے لیے اس ونڈو کو بند کریں۔</value>
     <comment>Linux desktop notification when TotalDrop is started from the distribution package while the Flatpak window is already open; that window comes forward instead (#351)</comment>
@@ -313,6 +337,10 @@
   </data>
   <data name="receiveDone" xml:space="preserve">
     <value>وصول ہو گیا اور تصدیق ہو گئی</value>
+  </data>
+  <data name="receiveFilenameHidden" xml:space="preserve">
+    <value>ایک فائل کے نام میں چھپے ہوئے حروف ہیں جو U+… کی صورت میں دکھائے گئے ہیں۔ قبول کرنے سے پہلے اسے دھیان سے جانچ لیں۔</value>
+    <comment>Incoming file offer warning: a peer-supplied file name holds invisible control or direction characters, shown by their code as &lt;U+202E&gt;; keep U+… as it is</comment>
   </data>
   <data name="receiveFromImage" xml:space="preserve">
     <value>تصویر سے QR پڑھیں</value>
@@ -392,6 +420,10 @@
     <value>کلپ بورڈ میں کوئی متن نہیں ہے۔</value>
     <comment>Send screen: shown when Send clipboard finds no text on the clipboard</comment>
   </data>
+  <data name="sendClipboardFilesKept" xml:space="preserve">
+    <value>پہلے سے منتخب فائلیں رکھی گئی ہیں، کلپ بورڈ استعمال نہیں ہوا۔</value>
+    <comment>Send screen: Send clipboard was chosen while files were already selected, so the clipboard was not pasted</comment>
+  </data>
   <data name="sendClipboardKept" xml:space="preserve">
     <value>پہلے سے لکھا متن رکھا گیا ہے، کلپ بورڈ استعمال نہیں ہوا۔</value>
     <comment>Send screen: Send clipboard was chosen while the text box already held typed text, so the clipboard was not pasted</comment>
@@ -428,6 +460,10 @@
   </data>
   <data name="sendEmptyHint" xml:space="preserve">
     <value>وہ فائلیں شامل کریں جو آپ بھیجنا چاہتے ہیں۔ وصول کنندہ کو بالکل یہی ملیں گی، اور کچھ نہیں۔</value>
+  </data>
+  <data name="sendFlatpakUnreadable" xml:space="preserve">
+    <value>کچھ آئٹمز Flatpak سے پڑھے نہیں جا سکتے۔ انہیں فائلیں شامل کریں کے ذریعے منتخب کریں، یا یہ ونڈو بند کر کے دوبارہ کوشش کریں۔</value>
+    <comment>Linux: shown on the Send screen when another launch hands over a path on the computer that the Flatpak window cannot read (#357). Add files is the sendAddFiles button on the same screen, which opens the file chooser; keep Flatpak as it is</comment>
   </data>
   <data name="sendPreparing" xml:space="preserve">
     <value>آپ کی فائلیں تیار کی جا رہی ہیں…</value>
@@ -538,6 +574,30 @@
   <data name="settingsServerReset" xml:space="preserve">
     <value>ڈیفالٹ استعمال کریں</value>
   </data>
+  <data name="settingsShortcut" xml:space="preserve">
+    <value>کی بورڈ شارٹ کٹ</value>
+    <comment>Linux Settings: heading of the section for the desktop-wide Send clipboard keyboard shortcut (#54)</comment>
+  </data>
+  <data name="settingsShortcutBody" xml:space="preserve">
+    <value>کلپ بورڈ کے متن کو بھیجنے کے لیے تیار رکھتے ہوئے کہیں سے بھی TotalDrop کھولیں۔ جب تک آپ کوڈ نہیں بناتے، کچھ بھی نہیں بھیجا جاتا۔</value>
+    <comment>Linux Settings: explains what the Send clipboard keyboard shortcut does and that nothing is sent automatically (#54)</comment>
+  </data>
+  <data name="settingsShortcutChange" xml:space="preserve">
+    <value>شارٹ کٹ بدلیں</value>
+    <comment>Linux Settings: button that opens the desktop's shortcut dialog when a key combination is already assigned (#54)</comment>
+  </data>
+  <data name="settingsShortcutManual" xml:space="preserve">
+    <value>یہ ڈیسک ٹاپ یہاں سے ایپ شارٹ کٹ مقرر نہیں کرتا۔ اپنے ڈیسک ٹاپ یا ونڈو مینیجر کی ترتیبات میں کوئی کلید اس کمانڈ سے جوڑیں:</value>
+    <comment>Linux Settings: shown above the command to bind by hand when the desktop has no GlobalShortcuts portal (#54)</comment>
+  </data>
+  <data name="settingsShortcutSet" xml:space="preserve">
+    <value>شارٹ کٹ مقرر کریں</value>
+    <comment>Linux Settings: button that opens the desktop's shortcut dialog to assign a key combination (#54)</comment>
+  </data>
+  <data name="settingsShortcutUnset" xml:space="preserve">
+    <value>مقرر نہیں</value>
+    <comment>Linux Settings: shown next to Send clipboard when no key combination is assigned yet (#54)</comment>
+  </data>
   <data name="settingsVersion" xml:space="preserve">
     <value>ورژن {version}</value>
   </data>
@@ -593,9 +653,17 @@
     <value>ایک منتقلی ابھی جاری ہے۔ اس کے ختم ہونے کا انتظار کریں یا اسے روکیں، پھر دوبارہ شیئر کریں۔</value>
     <comment>Android: shown when files are shared to TotalDrop while a send or receive is still running; the shared files are not added</comment>
   </data>
+  <data name="shareOpenAppManually" xml:space="preserve">
+    <value>اپنی شیئر کردہ اشیاء بھیجنا جاری رکھنے کے لیے TotalDrop کھولیں۔</value>
+    <comment>iOS Share Extension fallback message shown after staging shared items when the main app cannot be opened automatically</comment>
+  </data>
   <data name="shareSkipped" xml:space="preserve">
     <value>{count, plural, one{شیئر کی گئی ایک چیز پڑھی نہیں جا سکی، اس لیے چھوڑ دی گئی۔} other{شیئر کی گئی {count} چیزیں پڑھی نہیں جا سکیں، اس لیے چھوڑ دی گئیں۔}}</value>
     <comment>Android: shown when some of the items another app shared to TotalDrop could not be read (no read permission, or the app's own files) and were left out; the rest were added</comment>
+  </data>
+  <data name="shareText" xml:space="preserve">
+    <value>متن شیئر کریں</value>
+    <comment>Receive result: button that shares the received text through the system share sheet (#53)</comment>
   </data>
   <data name="sizeBytes" xml:space="preserve">
     <value>{value} B</value>

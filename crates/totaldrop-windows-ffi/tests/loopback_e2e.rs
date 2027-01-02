@@ -224,6 +224,21 @@ impl MockRendezvous {
     }
 }
 
+async fn send_error_and_close(
+    ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    reason: String,
+) {
+    let err = ServerMessage::Error { reason };
+    let _ = ws.send(Message::Binary(err.encode().into())).await;
+    let _ = ws.close(None).await;
+    // Drain incoming frames until the peer closes (or times out) so Windows
+    // Winsock does not emit TCP RST while the Error frame is still unread.
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        while matches!(ws.next().await, Some(Ok(m)) if !matches!(m, Message::Close(_))) {}
+    })
+    .await;
+}
+
 async fn handle_rendezvous_conn(
     stream: tokio::net::TcpStream,
     state: Arc<RendezvousState>,
@@ -231,11 +246,7 @@ async fn handle_rendezvous_conn(
     let mut ws = tokio_tungstenite::accept_async(stream).await?;
 
     if let RendezvousFault::AlwaysError(ref reason) = state.fault {
-        let msg = ServerMessage::Error {
-            reason: reason.clone(),
-        };
-        let _ = ws.send(Message::Binary(msg.encode().into())).await;
-        let _ = ws.close(None).await;
+        send_error_and_close(&mut ws, reason.clone()).await;
         return Ok(());
     }
 
@@ -283,28 +294,19 @@ async fn handle_rendezvous_conn(
             let (mailbox_id, peer_index, replay) = {
                 let mut boxes = state.boxes.lock().await;
                 let Some(slot) = boxes.get_mut(&nameplate) else {
-                    let err = ServerMessage::Error {
-                        reason: "unknown nameplate".to_owned(),
-                    };
-                    let _ = ws.send(Message::Binary(err.encode().into())).await;
-                    let _ = ws.close(None).await;
+                    drop(boxes);
+                    send_error_and_close(&mut ws, "unknown nameplate".to_owned()).await;
                     return Ok(());
                 };
                 if slot.retired {
-                    let err = ServerMessage::Error {
-                        reason: "mailbox expired".to_owned(),
-                    };
-                    let _ = ws.send(Message::Binary(err.encode().into())).await;
-                    let _ = ws.close(None).await;
+                    drop(boxes);
+                    send_error_and_close(&mut ws, "mailbox expired".to_owned()).await;
                     return Ok(());
                 }
                 if slot.peers.is_empty() {
                     if token != Some(slot.token) {
-                        let err = ServerMessage::Error {
-                            reason: "unknown nameplate".to_owned(),
-                        };
-                        let _ = ws.send(Message::Binary(err.encode().into())).await;
-                        let _ = ws.close(None).await;
+                        drop(boxes);
+                        send_error_and_close(&mut ws, "unknown nameplate".to_owned()).await;
                         return Ok(());
                     }
                     slot.peers.push(tx);
@@ -314,11 +316,8 @@ async fn handle_rendezvous_conn(
                     let replay = std::mem::take(&mut slot.buffered_for_second);
                     (slot.mailbox_id, 1usize, replay)
                 } else {
-                    let err = ServerMessage::Error {
-                        reason: "nameplate full".to_owned(),
-                    };
-                    let _ = ws.send(Message::Binary(err.encode().into())).await;
-                    let _ = ws.close(None).await;
+                    drop(boxes);
+                    send_error_and_close(&mut ws, "nameplate full".to_owned()).await;
                     return Ok(());
                 }
             };
@@ -329,11 +328,7 @@ async fn handle_rendezvous_conn(
             ws.send(Message::Binary(claimed.encode().into())).await?;
 
             if let RendezvousFault::ErrorAfterClaim(ref reason) = state.fault {
-                let err = ServerMessage::Error {
-                    reason: reason.clone(),
-                };
-                let _ = ws.send(Message::Binary(err.encode().into())).await;
-                let _ = ws.close(None).await;
+                send_error_and_close(&mut ws, reason.clone()).await;
                 return Ok(());
             }
 

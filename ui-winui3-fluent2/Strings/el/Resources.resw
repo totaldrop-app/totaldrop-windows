@@ -165,6 +165,10 @@
     <value>Πάρα πολλές προσπάθειες σε σύντομο χρόνο· περιμένετε λίγο και δοκιμάστε ξανά.</value>
     <comment>The rendezvous server refused because this address sent too many requests. Same text as cliErrRateLimited</comment>
   </data>
+  <data name="errorRelayLimitExceeded" xml:space="preserve">
+    <value>Αυτή η μεταφορά υπερβαίνει το όριο μεγέθους του φιλοξενούμενου αναμεταδότη. Απενεργοποιήστε τη λειτουργία απορρήτου για απευθείας μεταφορά ή χρησιμοποιήστε δικό σας αναμεταδότη.</value>
+    <comment>Error shown when a transfer requires the hosted relay (e.g. privacy mode or no direct path) and exceeds the hosted relay size limit (ADR 0027)</comment>
+  </data>
   <data name="errorServer" xml:space="preserve">
     <value>Δεν ήταν δυνατή η σύνδεση με τον διακομιστή του TotalDrop. Ελέγξτε τη σύνδεσή σας στο διαδίκτυο.</value>
   </data>
@@ -240,6 +244,26 @@
   <data name="openFolder" xml:space="preserve">
     <value>Άνοιγμα φακέλου</value>
   </data>
+  <data name="openLink" xml:space="preserve">
+    <value>Άνοιγμα συνδέσμου</value>
+    <comment>Receive result: button shown when the received text is a single web link (#53)</comment>
+  </data>
+  <data name="openLinkBody" xml:space="preserve">
+    <value>Η παρακάτω διεύθυνση θα ανοίξει στο πρόγραμμα περιήγησής σας.</value>
+    <comment>Confirmation dialog explanation above the full URL before opening a received link (#53)</comment>
+  </data>
+  <data name="openLinkConfirm" xml:space="preserve">
+    <value>Άνοιγμα</value>
+    <comment>Confirmation dialog button that opens the shown URL in the browser (#53)</comment>
+  </data>
+  <data name="openLinkFailed" xml:space="preserve">
+    <value>Καμία εφαρμογή σε αυτήν τη συσκευή δεν μπόρεσε να ανοίξει τον σύνδεσμο.</value>
+    <comment>Shown when no browser or app handles opening the received web link (#53)</comment>
+  </data>
+  <data name="openLinkTitle" xml:space="preserve">
+    <value>Άνοιγμα αυτού του συνδέσμου;</value>
+    <comment>Confirmation dialog heading shown with the full URL before opening a received link (#53)</comment>
+  </data>
   <data name="otherPackageFlatpak" xml:space="preserve">
     <value>Το TotalDrop είναι ήδη ανοιχτό από το Flatpak, οπότε εκείνο το παράθυρο ήρθε μπροστά. Χρησιμοποιείτε ένα πακέτο τη φορά: κλείστε εκείνο το παράθυρο για να ανοίξετε αυτό.</value>
     <comment>Linux desktop notification when TotalDrop is started from the distribution package while the Flatpak window is already open; that window comes forward instead (#351)</comment>
@@ -313,6 +337,10 @@
   </data>
   <data name="receiveDone" xml:space="preserve">
     <value>Λήφθηκε και επαληθεύτηκε</value>
+  </data>
+  <data name="receiveFilenameHidden" xml:space="preserve">
+    <value>Ένα όνομα αρχείου περιέχει κρυφούς χαρακτήρες, που εμφανίζονται ως U+…. Ελέγξτε το προσεκτικά πριν αποδεχτείτε.</value>
+    <comment>Incoming file offer warning: a peer-supplied file name holds invisible control or direction characters, shown by their code as &lt;U+202E&gt;; keep U+… as it is</comment>
   </data>
   <data name="receiveFromImage" xml:space="preserve">
     <value>Ανάγνωση QR από εικόνα</value>
@@ -392,6 +420,10 @@
     <value>Το πρόχειρο δεν περιέχει κείμενο.</value>
     <comment>Send screen: shown when Send clipboard finds no text on the clipboard</comment>
   </data>
+  <data name="sendClipboardFilesKept" xml:space="preserve">
+    <value>Τα αρχεία που έχουν ήδη επιλεγεί διατηρήθηκαν· το πρόχειρο δεν χρησιμοποιήθηκε.</value>
+    <comment>Send screen: Send clipboard was chosen while files were already selected, so the clipboard was not pasted</comment>
+  </data>
   <data name="sendClipboardKept" xml:space="preserve">
     <value>Το κείμενο που έχει ήδη γραφτεί διατηρήθηκε· το πρόχειρο δεν χρησιμοποιήθηκε.</value>
     <comment>Send screen: Send clipboard was chosen while the text box already held typed text, so the clipboard was not pasted</comment>
@@ -428,6 +460,10 @@
   </data>
   <data name="sendEmptyHint" xml:space="preserve">
     <value>Προσθέστε τα αρχεία που θέλετε να στείλετε. Ο παραλήπτης λαμβάνει ακριβώς αυτά, τίποτε άλλο.</value>
+  </data>
+  <data name="sendFlatpakUnreadable" xml:space="preserve">
+    <value>Δεν είναι δυνατή η ανάγνωση ορισμένων στοιχείων από το Flatpak. Επιλέξτε τα με την Προσθήκη αρχείων ή κλείστε αυτό το παράθυρο και δοκιμάστε ξανά.</value>
+    <comment>Linux: shown on the Send screen when another launch hands over a path on the computer that the Flatpak window cannot read (#357). Add files is the sendAddFiles button on the same screen, which opens the file chooser; keep Flatpak as it is</comment>
   </data>
   <data name="sendPreparing" xml:space="preserve">
     <value>Προετοιμασία αρχείων…</value>
@@ -538,6 +574,30 @@
   <data name="settingsServerReset" xml:space="preserve">
     <value>Χρήση προεπιλογής</value>
   </data>
+  <data name="settingsShortcut" xml:space="preserve">
+    <value>Συντόμευση πληκτρολογίου</value>
+    <comment>Linux Settings: heading of the section for the desktop-wide Send clipboard keyboard shortcut (#54)</comment>
+  </data>
+  <data name="settingsShortcutBody" xml:space="preserve">
+    <value>Ανοίξτε το TotalDrop από οπουδήποτε με το κείμενο του προχείρου έτοιμο για αποστολή. Τίποτα δεν αποστέλλεται μέχρι να δημιουργήσετε κωδικό.</value>
+    <comment>Linux Settings: explains what the Send clipboard keyboard shortcut does and that nothing is sent automatically (#54)</comment>
+  </data>
+  <data name="settingsShortcutChange" xml:space="preserve">
+    <value>Αλλαγή συντόμευσης</value>
+    <comment>Linux Settings: button that opens the desktop's shortcut dialog when a key combination is already assigned (#54)</comment>
+  </data>
+  <data name="settingsShortcutManual" xml:space="preserve">
+    <value>Αυτό το περιβάλλον εργασίας δεν ορίζει συντομεύσεις εφαρμογών από εδώ. Αντιστοιχίστε ένα πλήκτρο στις ρυθμίσεις του περιβάλλοντος ή του διαχειριστή παραθύρων στην εντολή:</value>
+    <comment>Linux Settings: shown above the command to bind by hand when the desktop has no GlobalShortcuts portal (#54)</comment>
+  </data>
+  <data name="settingsShortcutSet" xml:space="preserve">
+    <value>Ορισμός συντόμευσης</value>
+    <comment>Linux Settings: button that opens the desktop's shortcut dialog to assign a key combination (#54)</comment>
+  </data>
+  <data name="settingsShortcutUnset" xml:space="preserve">
+    <value>Δεν έχει οριστεί</value>
+    <comment>Linux Settings: shown next to Send clipboard when no key combination is assigned yet (#54)</comment>
+  </data>
   <data name="settingsVersion" xml:space="preserve">
     <value>Έκδοση {version}</value>
   </data>
@@ -593,9 +653,17 @@
     <value>Μια μεταφορά είναι ακόμη σε εξέλιξη. Περιμένετε να τελειώσει ή σταματήστε την και μοιραστείτε ξανά.</value>
     <comment>Android: shown when files are shared to TotalDrop while a send or receive is still running; the shared files are not added</comment>
   </data>
+  <data name="shareOpenAppManually" xml:space="preserve">
+    <value>Ανοίξτε το TotalDrop για να συνεχίσετε την αποστολή των κοινόχρηστων στοιχείων σας.</value>
+    <comment>iOS Share Extension fallback message shown after staging shared items when the main app cannot be opened automatically</comment>
+  </data>
   <data name="shareSkipped" xml:space="preserve">
     <value>{count, plural, =1{Ένα κοινόχρηστο στοιχείο δεν ήταν δυνατό να διαβαστεί και παραλείφθηκε.} other{{count} κοινόχρηστα στοιχεία δεν ήταν δυνατό να διαβαστούν και παραλείφθηκαν.}}</value>
     <comment>Android: shown when some of the items another app shared to TotalDrop could not be read (no read permission, or the app's own files) and were left out; the rest were added</comment>
+  </data>
+  <data name="shareText" xml:space="preserve">
+    <value>Κοινοποίηση κειμένου</value>
+    <comment>Receive result: button that shares the received text through the system share sheet (#53)</comment>
   </data>
   <data name="sizeBytes" xml:space="preserve">
     <value>{value} B</value>

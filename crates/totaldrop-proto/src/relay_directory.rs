@@ -32,7 +32,8 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 
-use ciborium::Value;
+use crate::cbor::{Decoder, Encoder, Head};
+use crate::wire::WireError;
 
 /// Maximum encoded size of a community relay directory, in bytes (64 KiB).
 pub const MAX_RELAY_DIRECTORY_BYTES: usize = 65_536;
@@ -148,22 +149,24 @@ pub struct CommunityRelay {
 }
 
 impl CommunityRelay {
-    fn to_value(&self) -> Value {
-        let fields = vec![
-            (1, text(&self.id)),
-            (2, text(&self.url)),
-            (3, text(&self.region)),
-            (4, text(&self.operator)),
-        ];
-        Value::Map(fields.into_iter().map(|(k, v)| (int(k), v)).collect())
+    fn encode_into(&self, enc: &mut Encoder) {
+        enc.write_map_len(4);
+        enc.write_uint(1);
+        enc.write_text(&self.id);
+        enc.write_uint(2);
+        enc.write_text(&self.url);
+        enc.write_uint(3);
+        enc.write_text(&self.region);
+        enc.write_uint(4);
+        enc.write_text(&self.operator);
     }
 
-    fn from_value(value: Value) -> Result<Self, RelayDirectoryError> {
-        let f = value_to_map(value)?;
-        let id = f.text(1)?.to_owned();
-        let url = f.text(2)?.to_owned();
-        let region = f.text(3)?.to_owned();
-        let operator = f.text(4)?.to_owned();
+    fn decode_from(dec: &mut Decoder<'_>, depth: usize) -> Result<Self, RelayDirectoryError> {
+        let f = decode_map_from(dec, depth)?;
+        let id = f.text(1)?;
+        let url = f.text(2)?;
+        let region = f.text(3)?;
+        let operator = f.text(4)?;
         let relay = Self {
             id,
             url,
@@ -209,18 +212,32 @@ pub struct RelayDirectory {
 }
 
 impl RelayDirectory {
-    fn body_fields(&self) -> Vec<(u64, Value)> {
-        vec![
-            (1, int(self.version)),
-            (2, int(self.sequence)),
-            (3, int(self.issued_at)),
-            (4, int(self.expires_at)),
-            (
-                5,
-                Value::Array(self.relays.iter().map(CommunityRelay::to_value).collect()),
-            ),
-            (6, bytes(&self.signer_key_id)),
-        ]
+    fn encode_body_fields(&self, enc: &mut Encoder) {
+        enc.write_uint(1);
+        enc.write_uint(self.version);
+        enc.write_uint(2);
+        enc.write_uint(self.sequence);
+        enc.write_uint(3);
+        enc.write_uint(self.issued_at);
+        enc.write_uint(4);
+        enc.write_uint(self.expires_at);
+        enc.write_uint(5);
+        enc.write_array_len(self.relays.len());
+        for relay in &self.relays {
+            relay.encode_into(enc);
+        }
+        enc.write_uint(6);
+        enc.write_bytes(&self.signer_key_id);
+    }
+
+    fn estimated_size(&self) -> usize {
+        self.relays.iter().fold(128usize, |acc, r| {
+            acc.saturating_add(r.id.len())
+                .saturating_add(r.url.len())
+                .saturating_add(r.region.len())
+                .saturating_add(r.operator.len())
+                .saturating_add(16)
+        })
     }
 
     /// Validate directory metadata and all relay entries (everything except the
@@ -252,7 +269,14 @@ impl RelayDirectory {
     /// Recomputed from parsed fields so non-canonical wire encodings or ignored
     /// unknown keys cannot affect signature verification.
     pub fn signed_bytes(&self) -> Vec<u8> {
-        let payload = encode_map(self.body_fields());
+        let mut enc = Encoder::with_capacity(
+            RELAY_DIRECTORY_DOMAIN
+                .len()
+                .saturating_add(self.estimated_size()),
+        );
+        enc.write_map_len(6);
+        self.encode_body_fields(&mut enc);
+        let payload = enc.into_vec();
         let mut out =
             Vec::with_capacity(RELAY_DIRECTORY_DOMAIN.len().saturating_add(payload.len()));
         out.extend_from_slice(RELAY_DIRECTORY_DOMAIN);
@@ -262,9 +286,12 @@ impl RelayDirectory {
 
     /// Deterministic CBOR encoding of all seven fields in ascending integer-key order.
     pub fn encode(&self) -> Vec<u8> {
-        let mut fields = self.body_fields();
-        fields.push((7, bytes(&self.signature)));
-        encode_map(fields)
+        let mut enc = Encoder::with_capacity(self.estimated_size().saturating_add(72));
+        enc.write_map_len(7);
+        self.encode_body_fields(&mut enc);
+        enc.write_uint(7);
+        enc.write_bytes(&self.signature);
+        enc.into_vec()
     }
 
     /// Strict decoding and structural validation. Does not verify the signature.
@@ -272,7 +299,7 @@ impl RelayDirectory {
         if input.len() > MAX_RELAY_DIRECTORY_BYTES {
             return Err(RelayDirectoryError::TooLarge);
         }
-        let mut f = decode_map(input)?;
+        let f = decode_map(input)?;
         let version = f.u64(1)?;
         if version != RELAY_DIRECTORY_VERSION {
             return Err(RelayDirectoryError::UnsupportedVersion(version));
@@ -283,19 +310,7 @@ impl RelayDirectory {
         if expires_at <= issued_at {
             return Err(RelayDirectoryError::InvalidWindow);
         }
-        let raw_relays = f.list(5)?;
-        if raw_relays.len() > MAX_COMMUNITY_RELAYS {
-            return Err(RelayDirectoryError::TooManyRelays);
-        }
-        let mut relays = Vec::with_capacity(raw_relays.len());
-        let mut seen_ids = HashSet::with_capacity(raw_relays.len());
-        for raw_relay in raw_relays {
-            let relay = CommunityRelay::from_value(raw_relay)?;
-            if !seen_ids.insert(relay.id.clone()) {
-                return Err(RelayDirectoryError::DuplicateId);
-            }
-            relays.push(relay);
-        }
+        let relays = f.relays(5)?;
         let signer_key_id = f.array(6)?;
         let signature = f.array(7)?;
         Ok(Self {
@@ -311,119 +326,377 @@ impl RelayDirectory {
 }
 
 // ---------------------------------------------------------------------------
-// CBOR helpers
+// Zero-DOM CBOR map helpers (built on crate::cbor)
 
-fn int(v: u64) -> Value {
-    Value::Integer(v.into())
-}
-
-fn bytes(v: &[u8]) -> Value {
-    Value::Bytes(v.to_vec())
-}
-
-fn text(v: &str) -> Value {
-    Value::Text(v.to_owned())
-}
-
-fn encode_map(mut fields: Vec<(u64, Value)>) -> Vec<u8> {
-    fields.sort_by_key(|(k, _)| *k);
-    let map = Value::Map(fields.into_iter().map(|(k, v)| (int(k), v)).collect());
-    let mut out = Vec::new();
-    let _ = ciborium::into_writer(&map, &mut out);
-    out
-}
-
-fn decode_map(input: &[u8]) -> Result<Fields, RelayDirectoryError> {
-    let mut reader = input;
-    let value: Value = ciborium::de::from_reader_with_recursion_limit(&mut reader, RECURSION_LIMIT)
-        .map_err(|_| RelayDirectoryError::Cbor)?;
-    if !reader.is_empty() {
+fn decode_map(input: &[u8]) -> Result<Fields<'_>, RelayDirectoryError> {
+    let first = input.first().copied().ok_or(RelayDirectoryError::Cbor)?;
+    if (first >> 5) != 5 {
+        let mut check = Decoder::new(input);
+        check
+            .skip_value(RECURSION_LIMIT)
+            .map_err(|_| RelayDirectoryError::Cbor)?;
+        if !check.is_eof() {
+            return Err(RelayDirectoryError::Cbor);
+        }
+        return Err(RelayDirectoryError::Shape);
+    }
+    let mut dec = Decoder::new(input);
+    let fields = decode_map_from(&mut dec, RECURSION_LIMIT)?;
+    if !dec.is_eof() {
         return Err(RelayDirectoryError::Cbor);
     }
-    value_to_map(value)
+    Ok(fields)
 }
 
-fn value_to_map(value: Value) -> Result<Fields, RelayDirectoryError> {
-    let Value::Map(entries) = value else {
-        return Err(RelayDirectoryError::Shape);
+fn decode_map_from<'a>(
+    dec: &mut Decoder<'a>,
+    depth: usize,
+) -> Result<Fields<'a>, RelayDirectoryError> {
+    let next_depth = depth.checked_sub(1).ok_or(RelayDirectoryError::Cbor)?;
+    let count = match dec.read_head().map_err(|_| RelayDirectoryError::Cbor)? {
+        Head::Definite(5, n) => {
+            let n = usize::try_from(n).map_err(|_| RelayDirectoryError::Cbor)?;
+            if n.checked_mul(2).is_none_or(|need| need > dec.remaining()) {
+                return Err(RelayDirectoryError::Cbor);
+            }
+            if n > MAX_MAP_KEYS {
+                return Err(RelayDirectoryError::Shape);
+            }
+            Some(n)
+        }
+        Head::Indefinite(5) => None,
+        _ => return Err(RelayDirectoryError::Shape),
     };
-    if entries.len() > MAX_MAP_KEYS {
-        return Err(RelayDirectoryError::Shape);
-    }
-    let mut fields: Vec<(u64, Value)> = Vec::with_capacity(entries.len());
-    let mut seen_u64 = HashSet::with_capacity(entries.len());
+
+    let mut fields: Vec<(u64, &'a [u8])> = Vec::with_capacity(count.unwrap_or(0));
+    let mut seen_u64 = HashSet::with_capacity(count.unwrap_or(0));
     let mut seen_other: HashSet<Vec<u8>> = HashSet::new();
-    for (k, v) in entries {
-        if let Value::Integer(i) = k
-            && let Ok(key) = u64::try_from(i)
-        {
+    let mut total: usize = 0;
+
+    loop {
+        if let Some(expected) = count {
+            if total == expected {
+                break;
+            }
+        } else if dec.consume_break().map_err(|_| RelayDirectoryError::Cbor)? {
+            break;
+        }
+        total = total.checked_add(1).ok_or(RelayDirectoryError::Cbor)?;
+        if total > MAX_MAP_KEYS {
+            return Err(RelayDirectoryError::Shape);
+        }
+
+        let raw_key = dec
+            .capture_value(next_depth)
+            .map_err(|_| RelayDirectoryError::Cbor)?;
+        let val_slice = dec
+            .capture_value(next_depth)
+            .map_err(|_| RelayDirectoryError::Cbor)?;
+
+        if raw_key.first().is_some_and(|b| (b >> 5) == 0) {
+            let key = Decoder::new(raw_key)
+                .read_u64(0)
+                .map_err(|_| RelayDirectoryError::Cbor)?;
             if !seen_u64.insert(key) {
                 return Err(RelayDirectoryError::Shape);
             }
-            fields.push((key, v));
+            fields.push((key, val_slice));
         } else {
-            // Unknown non-integer (or negative integer) keys are ignored safely,
-            // while duplicate keys are still rejected.
-            let mut key_bytes = Vec::new();
-            ciborium::into_writer(&k, &mut key_bytes).map_err(|_| RelayDirectoryError::Cbor)?;
-            if !seen_other.insert(key_bytes) {
+            let canon_key = canonicalize_cbor_key(raw_key, next_depth)?;
+            // Unknown non-integer (or negative integer) keys are ignored safely;
+            // duplicate keys under the same canonicalized form are rejected.
+            // (Tag 2/3 bignums remain distinct from major-0/major-1 integer keys.)
+            if !seen_other.insert(canon_key) {
                 return Err(RelayDirectoryError::Shape);
             }
         }
     }
-    Ok(Fields(fields))
+
+    Ok(Fields(fields, next_depth))
 }
 
-struct Fields(Vec<(u64, Value)>);
-
-impl Fields {
-    fn get(&self, key: u64) -> Option<&Value> {
-        self.0.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+fn write_cbor_head(out: &mut Vec<u8>, major: u8, val: u64) {
+    let prefix = major << 5;
+    if val < 24 {
+        out.push(prefix | u8::try_from(val).unwrap_or(0));
+    } else if let Ok(v) = u8::try_from(val) {
+        out.push(prefix | 24);
+        out.push(v);
+    } else if let Ok(v) = u16::try_from(val) {
+        out.push(prefix | 25);
+        out.extend_from_slice(&v.to_be_bytes());
+    } else if let Ok(v) = u32::try_from(val) {
+        out.push(prefix | 26);
+        out.extend_from_slice(&v.to_be_bytes());
+    } else {
+        out.push(prefix | 27);
+        out.extend_from_slice(&val.to_be_bytes());
     }
+}
 
-    fn take(&mut self, key: u64) -> Option<Value> {
-        let pos = self.0.iter().position(|(k, _)| *k == key)?;
-        Some(self.0.swap_remove(pos).1)
+fn canonicalize_cbor_key(raw: &[u8], depth: usize) -> Result<Vec<u8>, RelayDirectoryError> {
+    let mut dec = Decoder::new(raw);
+    let mut out = Vec::with_capacity(raw.len());
+    canonicalize_item(&mut dec, depth, &mut out)?;
+    if !dec.is_eof() {
+        return Err(RelayDirectoryError::Cbor);
+    }
+    Ok(out)
+}
+
+fn canonicalize_item(
+    dec: &mut Decoder<'_>,
+    depth: usize,
+    out: &mut Vec<u8>,
+) -> Result<(), RelayDirectoryError> {
+    let raw = dec
+        .capture_value(depth)
+        .map_err(|_| RelayDirectoryError::Cbor)?;
+    let first = *raw.first().ok_or(RelayDirectoryError::Cbor)?;
+    let major = first >> 5;
+    let mut sub = Decoder::new(raw);
+    match major {
+        0 | 1 => match sub.read_head().map_err(|_| RelayDirectoryError::Cbor)? {
+            Head::Definite(m, v) => {
+                write_cbor_head(out, m, v);
+                Ok(())
+            }
+            Head::Indefinite(_) => Err(RelayDirectoryError::Cbor),
+        },
+        2 => {
+            let bytes = sub.read_bytes(0).map_err(|_| RelayDirectoryError::Cbor)?;
+            let len = u64::try_from(bytes.len()).map_err(|_| RelayDirectoryError::Cbor)?;
+            write_cbor_head(out, 2, len);
+            out.extend_from_slice(&bytes);
+            Ok(())
+        }
+        3 => {
+            let text = sub.read_text(0).map_err(|_| RelayDirectoryError::Cbor)?;
+            let len = u64::try_from(text.len()).map_err(|_| RelayDirectoryError::Cbor)?;
+            write_cbor_head(out, 3, len);
+            out.extend_from_slice(text.as_bytes());
+            Ok(())
+        }
+        4 => {
+            let next_depth = depth.checked_sub(1).ok_or(RelayDirectoryError::Cbor)?;
+            let head = sub
+                .read_array_header(0)
+                .map_err(|_| RelayDirectoryError::Cbor)?;
+            let mut items = Vec::new();
+            if let Some(n) = head {
+                for _ in 0..n {
+                    let mut enc = Vec::new();
+                    canonicalize_item(&mut sub, next_depth, &mut enc)?;
+                    items.push(enc);
+                }
+            } else {
+                while !sub.consume_break().map_err(|_| RelayDirectoryError::Cbor)? {
+                    let mut enc = Vec::new();
+                    canonicalize_item(&mut sub, next_depth, &mut enc)?;
+                    items.push(enc);
+                }
+            }
+            let len = u64::try_from(items.len()).map_err(|_| RelayDirectoryError::Cbor)?;
+            write_cbor_head(out, 4, len);
+            for item in items {
+                out.extend_from_slice(&item);
+            }
+            Ok(())
+        }
+        5 => {
+            let next_depth = depth.checked_sub(1).ok_or(RelayDirectoryError::Cbor)?;
+            let head = sub.read_head().map_err(|_| RelayDirectoryError::Cbor)?;
+            let count = match head {
+                Head::Definite(5, n) => {
+                    Some(usize::try_from(n).map_err(|_| RelayDirectoryError::Cbor)?)
+                }
+                Head::Indefinite(5) => None,
+                _ => return Err(RelayDirectoryError::Cbor),
+            };
+            let mut entries = Vec::new();
+            let mut seen_nested = HashSet::new();
+            let mut read_count: usize = 0;
+            loop {
+                if let Some(expected) = count {
+                    if read_count == expected {
+                        break;
+                    }
+                } else if sub.consume_break().map_err(|_| RelayDirectoryError::Cbor)? {
+                    break;
+                }
+                read_count = read_count.checked_add(1).ok_or(RelayDirectoryError::Cbor)?;
+                if read_count > MAX_MAP_KEYS {
+                    return Err(RelayDirectoryError::Shape);
+                }
+                let mut k = Vec::new();
+                canonicalize_item(&mut sub, next_depth, &mut k)?;
+                if !seen_nested.insert(k.clone()) {
+                    return Err(RelayDirectoryError::Shape);
+                }
+                let mut v = Vec::new();
+                canonicalize_item(&mut sub, next_depth, &mut v)?;
+                entries.push((k, v));
+            }
+            // RFC 8949 section 4.2.1 deterministic map key order (bytewise lexicographical).
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            let len = u64::try_from(entries.len()).map_err(|_| RelayDirectoryError::Cbor)?;
+            write_cbor_head(out, 5, len);
+            for (k, v) in entries {
+                out.extend_from_slice(&k);
+                out.extend_from_slice(&v);
+            }
+            Ok(())
+        }
+        6 => {
+            let next_depth = depth.checked_sub(1).ok_or(RelayDirectoryError::Cbor)?;
+            let tag = match sub.read_head().map_err(|_| RelayDirectoryError::Cbor)? {
+                Head::Definite(6, t) => t,
+                _ => return Err(RelayDirectoryError::Cbor),
+            };
+            write_cbor_head(out, 6, tag);
+            canonicalize_item(&mut sub, next_depth, out)
+        }
+        7 => {
+            let ai = first & 0x1f;
+            if let Some(val) = decode_float_key(ai, raw)? {
+                let bits = if val.is_nan() {
+                    0x7ff8_0000_0000_0000u64
+                } else {
+                    val.to_bits()
+                };
+                out.push(0xfb);
+                out.extend_from_slice(&bits.to_be_bytes());
+            } else {
+                out.extend_from_slice(raw);
+            }
+            Ok(())
+        }
+        _ => Err(RelayDirectoryError::Cbor),
+    }
+}
+
+fn decode_float_key(ai: u8, raw: &[u8]) -> Result<Option<f64>, RelayDirectoryError> {
+    let payload = raw.get(1..).ok_or(RelayDirectoryError::Cbor)?;
+    match ai {
+        25 => {
+            let bytes: [u8; 2] = payload.try_into().map_err(|_| RelayDirectoryError::Cbor)?;
+            Ok(Some(f16_to_f64(u16::from_be_bytes(bytes))))
+        }
+        26 => {
+            let bytes: [u8; 4] = payload.try_into().map_err(|_| RelayDirectoryError::Cbor)?;
+            Ok(Some(f64::from(f32::from_bits(u32::from_be_bytes(bytes)))))
+        }
+        27 => {
+            let bytes: [u8; 8] = payload.try_into().map_err(|_| RelayDirectoryError::Cbor)?;
+            Ok(Some(f64::from_bits(u64::from_be_bytes(bytes))))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn f16_to_f64(bits: u16) -> f64 {
+    let sign = u64::from(bits >> 15) << 63;
+    let exp = (bits >> 10) & 0x1f;
+    let frac = bits & 0x03ff;
+    let f64_bits = if exp == 0 {
+        if frac == 0 {
+            sign
+        } else {
+            let shift = frac.leading_zeros().saturating_sub(5);
+            let norm_frac = frac.wrapping_shl(shift) & 0x03ff;
+            let f64_exp = u64::from(1009u32.saturating_sub(shift)) << 52;
+            sign | f64_exp | (u64::from(norm_frac) << 42)
+        }
+    } else if exp == 0x1f {
+        if frac == 0 {
+            sign | 0x7ff0_0000_0000_0000
+        } else {
+            0x7ff8_0000_0000_0000
+        }
+    } else {
+        let f64_exp = u64::from(exp).saturating_add(1008) << 52;
+        sign | f64_exp | (u64::from(frac) << 42)
+    };
+    f64::from_bits(f64_bits)
+}
+
+struct Fields<'a>(Vec<(u64, &'a [u8])>, usize);
+
+fn map_wire_err(err: WireError, key: u64) -> RelayDirectoryError {
+    match err {
+        WireError::Cbor => RelayDirectoryError::Cbor,
+        _ => RelayDirectoryError::Field(key),
+    }
+}
+
+impl<'a> Fields<'a> {
+    fn get(&self, key: u64) -> Option<&'a [u8]> {
+        self.0.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
     }
 
     fn u64(&self, key: u64) -> Result<u64, RelayDirectoryError> {
-        match self.get(key) {
-            None => Err(RelayDirectoryError::Missing(key)),
-            Some(Value::Integer(i)) => {
-                u64::try_from(*i).map_err(|_| RelayDirectoryError::Field(key))
-            }
-            Some(_) => Err(RelayDirectoryError::Field(key)),
-        }
+        let slice = self.get(key).ok_or(RelayDirectoryError::Missing(key))?;
+        Decoder::new(slice)
+            .read_u64(key)
+            .map_err(|e| map_wire_err(e, key))
     }
 
-    fn text(&self, key: u64) -> Result<&str, RelayDirectoryError> {
-        match self.get(key) {
-            None => Err(RelayDirectoryError::Missing(key)),
-            Some(Value::Text(t)) => Ok(t),
-            Some(_) => Err(RelayDirectoryError::Field(key)),
-        }
+    fn text(&self, key: u64) -> Result<String, RelayDirectoryError> {
+        let slice = self.get(key).ok_or(RelayDirectoryError::Missing(key))?;
+        Decoder::new(slice)
+            .read_text(key)
+            .map(std::borrow::Cow::into_owned)
+            .map_err(|e| map_wire_err(e, key))
     }
 
-    fn bytes(&self, key: u64) -> Result<&[u8], RelayDirectoryError> {
-        match self.get(key) {
-            None => Err(RelayDirectoryError::Missing(key)),
-            Some(Value::Bytes(b)) => Ok(b),
-            Some(_) => Err(RelayDirectoryError::Field(key)),
-        }
+    fn bytes(&self, key: u64) -> Result<std::borrow::Cow<'a, [u8]>, RelayDirectoryError> {
+        let slice = self.get(key).ok_or(RelayDirectoryError::Missing(key))?;
+        Decoder::new(slice)
+            .read_bytes(key)
+            .map_err(|e| map_wire_err(e, key))
     }
 
     fn array<const N: usize>(&self, key: u64) -> Result<[u8; N], RelayDirectoryError> {
         self.bytes(key)?
+            .as_ref()
             .try_into()
             .map_err(|_| RelayDirectoryError::Field(key))
     }
 
-    fn list(&mut self, key: u64) -> Result<Vec<Value>, RelayDirectoryError> {
-        match self.take(key) {
-            None => Err(RelayDirectoryError::Missing(key)),
-            Some(Value::Array(a)) => Ok(a),
-            Some(_) => Err(RelayDirectoryError::Field(key)),
+    fn relays(&self, key: u64) -> Result<Vec<CommunityRelay>, RelayDirectoryError> {
+        let slice = self.get(key).ok_or(RelayDirectoryError::Missing(key))?;
+        let mut dec = Decoder::new(slice);
+        let header = dec
+            .read_array_header(key)
+            .map_err(|e| map_wire_err(e, key))?;
+        let mut relays = Vec::new();
+        let mut seen_ids = HashSet::new();
+        if let Some(len) = header {
+            if len > MAX_COMMUNITY_RELAYS {
+                return Err(RelayDirectoryError::TooManyRelays);
+            }
+            relays.reserve(len);
+            seen_ids.reserve(len);
+            for _ in 0..len {
+                let relay = CommunityRelay::decode_from(&mut dec, self.1)?;
+                if !seen_ids.insert(relay.id.clone()) {
+                    return Err(RelayDirectoryError::DuplicateId);
+                }
+                relays.push(relay);
+            }
+        } else {
+            while !dec.consume_break().map_err(|_| RelayDirectoryError::Cbor)? {
+                if relays.len() >= MAX_COMMUNITY_RELAYS {
+                    return Err(RelayDirectoryError::TooManyRelays);
+                }
+                let relay = CommunityRelay::decode_from(&mut dec, self.1)?;
+                if !seen_ids.insert(relay.id.clone()) {
+                    return Err(RelayDirectoryError::DuplicateId);
+                }
+                relays.push(relay);
+            }
         }
+        Ok(relays)
     }
 }
 
@@ -614,6 +887,19 @@ fn validate_url_path(path: &str) -> Result<(), RelayDirectoryError> {
 )]
 mod tests {
     use super::*;
+    use ciborium::Value;
+
+    fn int(v: u64) -> Value {
+        Value::Integer(v.into())
+    }
+
+    fn bytes(v: &[u8]) -> Value {
+        Value::Bytes(v.to_vec())
+    }
+
+    fn text(v: &str) -> Value {
+        Value::Text(v.to_owned())
+    }
 
     fn sample_relay(id: &str) -> CommunityRelay {
         CommunityRelay {
@@ -1128,5 +1414,122 @@ mod tests {
             assert!(!msg.is_empty(), "{err:?}");
             assert!(!msg.chars().any(char::is_control), "{msg:?}");
         }
+    }
+
+    #[test]
+    fn streaming_decoder_handles_non_canonical_duplicates_indefinite_limits_and_tags() {
+        // 1. Duplicate overlong u64 key (1 encoded as 0x01 and 0x18 0x01).
+        let mut dup_u64 = vec![0xa2, 0x01, 0x01, 0x18, 0x01, 0x01];
+        assert_eq!(
+            RelayDirectory::decode(&dup_u64),
+            Err(RelayDirectoryError::Shape)
+        );
+        dup_u64.clear();
+
+        // 2. Duplicate unknown text key: definite "extra" vs indefinite "ex" + "tra".
+        let mut dup_text = vec![0xa2];
+        dup_text.push(0x65);
+        dup_text.extend_from_slice(b"extra");
+        dup_text.push(0x01);
+        dup_text.extend_from_slice(&[0x7f, 0x62, b'e', b'x', 0x63, b't', b'r', b'a', 0xff, 0x02]);
+        assert_eq!(
+            RelayDirectory::decode(&dup_text),
+            Err(RelayDirectoryError::Shape)
+        );
+
+        // 3. Exact MAX_MAP_KEYS (64 accepted when valid fields present, 65 rejected with Shape).
+        let dir = sample_directory();
+        let mut enc_64 = vec![0xb8, 64];
+        let base = dir.encode();
+        // Strip the 1-byte map(7) header from base encoding.
+        assert_eq!(base[0], 0xa7);
+        enc_64.extend_from_slice(&base[1..]);
+        for i in 8..=64u64 {
+            enc_64.push(0x18);
+            enc_64.push(i as u8);
+            enc_64.push(0xf4);
+        }
+        assert_eq!(RelayDirectory::decode(&enc_64).unwrap(), dir);
+
+        let mut enc_65 = vec![0xb8, 65];
+        enc_65.extend_from_slice(&enc_64[2..]);
+        enc_65.extend_from_slice(&[0x18, 65, 0xf4]);
+        assert_eq!(
+            RelayDirectory::decode(&enc_65),
+            Err(RelayDirectoryError::Shape)
+        );
+
+        // 4. Indefinite-length outer map and indefinite relays array across all 7 fields.
+        let mut indef = vec![0xbf];
+        indef.extend_from_slice(&[0x01, 0x01]); // 1: version = 1
+        indef.extend_from_slice(&[0x02, 0x01]); // 2: sequence = 1
+        indef.extend_from_slice(&[0x03, 0x1a]);
+        indef.extend_from_slice(&dir.issued_at.to_be_bytes()[4..]); // 3: issued_at
+        indef.extend_from_slice(&[0x04, 0x1a]);
+        indef.extend_from_slice(&dir.expires_at.to_be_bytes()[4..]); // 4: expires_at
+        indef.extend_from_slice(&[0x05, 0x9f, 0xff]); // 5: empty indefinite relays array
+        indef.extend_from_slice(&[0x06, 0x48]);
+        indef.extend_from_slice(&dir.signer_key_id); // 6: signer_key_id
+        indef.extend_from_slice(&[0x07, 0x58, 64]);
+        indef.extend_from_slice(&dir.signature); // 7: signature
+        indef.push(0xff);
+        let decoded_indef = RelayDirectory::decode(&indef).unwrap();
+        assert_eq!(decoded_indef.relays.len(), 0);
+        assert_eq!(decoded_indef.version, 1);
+
+        // 5. Tag 2 (BIGPOS) integer field value is rejected with Field(1) (no smuggling).
+        let tag2 = [0xa1, 0x01, 0xc2, 0x41, 0x01];
+        assert_eq!(
+            RelayDirectory::decode(&tag2),
+            Err(RelayDirectoryError::Field(1))
+        );
+
+        // 6. Unknown field 8 containing 7 singleton arrays around empty indefinite text
+        // is intentionally rejected with Cbor to match cbor.rs / wire.rs depth-0 bounds.
+        let mut nested_indef = vec![0xa8];
+        nested_indef.extend_from_slice(&base[1..]);
+        nested_indef.push(0x08);
+        nested_indef.extend_from_slice(&[0x81; 7]);
+        nested_indef.extend_from_slice(&[0x7f, 0x60, 0xff]);
+        assert_eq!(
+            RelayDirectory::decode(&nested_indef),
+            Err(RelayDirectoryError::Cbor)
+        );
+
+        // 7. Duplicate float keys across precisions (f16 1.0 and f32 1.0) return Shape;
+        // +0.0 and -0.0 remain distinct; subnormal/inf/NaN f16 convert accurately.
+        let mut dup_float = vec![0xa9];
+        dup_float.extend_from_slice(&base[1..]);
+        dup_float.extend_from_slice(&[0xf9, 0x3c, 0x00, 0x01]);
+        dup_float.extend_from_slice(&[0xfa, 0x3f, 0x80, 0x00, 0x00, 0x02]);
+        assert_eq!(
+            RelayDirectory::decode(&dup_float),
+            Err(RelayDirectoryError::Shape)
+        );
+
+        let mut dup_nan = vec![0xa9];
+        dup_nan.extend_from_slice(&base[1..]);
+        dup_nan.extend_from_slice(&[0xf9, 0x7e, 0x00, 0x01]);
+        dup_nan.extend_from_slice(&[0xfa, 0x7f, 0xc0, 0x00, 0x00, 0x02]);
+        assert_eq!(
+            RelayDirectory::decode(&dup_nan),
+            Err(RelayDirectoryError::Shape)
+        );
+
+        let mut signed_zeros = vec![0xa9];
+        signed_zeros.extend_from_slice(&base[1..]);
+        signed_zeros.extend_from_slice(&[0xf9, 0x00, 0x00, 0x01]);
+        signed_zeros.extend_from_slice(&[0xf9, 0x80, 0x00, 0x02]);
+        assert_eq!(RelayDirectory::decode(&signed_zeros).unwrap(), dir);
+
+        assert_eq!(f16_to_f64(0x0001).to_bits(), (2.0f64.powi(-24)).to_bits());
+        assert_eq!(
+            f16_to_f64(0x03ff).to_bits(),
+            (1023.0f64 * 2.0f64.powi(-24)).to_bits()
+        );
+        assert_eq!(f16_to_f64(0x3c00).to_bits(), 1.0f64.to_bits());
+        assert_eq!(f16_to_f64(0x7c00), f64::INFINITY);
+        assert_eq!(f16_to_f64(0xfc00), f64::NEG_INFINITY);
+        assert!(f16_to_f64(0x7e00).is_nan());
     }
 }

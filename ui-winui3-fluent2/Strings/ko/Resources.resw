@@ -165,6 +165,10 @@
     <value>너무 자주 시도했습니다. 잠시 기다렸다가 다시 시도하세요.</value>
     <comment>The rendezvous server refused because this address sent too many requests. Same text as cliErrRateLimited</comment>
   </data>
+  <data name="errorRelayLimitExceeded" xml:space="preserve">
+    <value>이 전송은 호스팅 릴레이 크기 제한을 초과합니다. 직접 전송하려면 개인정보 보호 모드를 끄거나 자체 호스팅 릴레이를 사용하세요.</value>
+    <comment>Error shown when a transfer requires the hosted relay (e.g. privacy mode or no direct path) and exceeds the hosted relay size limit (ADR 0027)</comment>
+  </data>
   <data name="errorServer" xml:space="preserve">
     <value>TotalDrop 서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.</value>
   </data>
@@ -240,6 +244,26 @@
   <data name="openFolder" xml:space="preserve">
     <value>폴더 열기</value>
   </data>
+  <data name="openLink" xml:space="preserve">
+    <value>링크 열기</value>
+    <comment>Receive result: button shown when the received text is a single web link (#53)</comment>
+  </data>
+  <data name="openLinkBody" xml:space="preserve">
+    <value>아래 주소가 브라우저에서 열립니다.</value>
+    <comment>Confirmation dialog explanation above the full URL before opening a received link (#53)</comment>
+  </data>
+  <data name="openLinkConfirm" xml:space="preserve">
+    <value>열기</value>
+    <comment>Confirmation dialog button that opens the shown URL in the browser (#53)</comment>
+  </data>
+  <data name="openLinkFailed" xml:space="preserve">
+    <value>이 기기에서 링크를 열 수 있는 앱이 없습니다.</value>
+    <comment>Shown when no browser or app handles opening the received web link (#53)</comment>
+  </data>
+  <data name="openLinkTitle" xml:space="preserve">
+    <value>이 링크를 여시겠습니까?</value>
+    <comment>Confirmation dialog heading shown with the full URL before opening a received link (#53)</comment>
+  </data>
   <data name="otherPackageFlatpak" xml:space="preserve">
     <value>TotalDrop이 이미 Flatpak으로 열려 있어 그 창을 앞으로 가져왔습니다. 패키지는 한 번에 하나만 사용하세요. 이 패키지를 열려면 그 창을 종료하세요.</value>
     <comment>Linux desktop notification when TotalDrop is started from the distribution package while the Flatpak window is already open; that window comes forward instead (#351)</comment>
@@ -313,6 +337,10 @@
   </data>
   <data name="receiveDone" xml:space="preserve">
     <value>수신 및 확인 완료</value>
+  </data>
+  <data name="receiveFilenameHidden" xml:space="preserve">
+    <value>파일 이름에 숨겨진 문자가 있어 U+… 형태로 표시합니다. 수락하기 전에 주의 깊게 확인하세요.</value>
+    <comment>Incoming file offer warning: a peer-supplied file name holds invisible control or direction characters, shown by their code as &lt;U+202E&gt;; keep U+… as it is</comment>
   </data>
   <data name="receiveFromImage" xml:space="preserve">
     <value>이미지에서 QR 코드 읽기</value>
@@ -392,6 +420,10 @@
     <value>클립보드에 텍스트가 없습니다.</value>
     <comment>Send screen: shown when Send clipboard finds no text on the clipboard</comment>
   </data>
+  <data name="sendClipboardFilesKept" xml:space="preserve">
+    <value>이미 선택한 파일은 그대로 두었으며 클립보드는 사용하지 않았습니다.</value>
+    <comment>Send screen: Send clipboard was chosen while files were already selected, so the clipboard was not pasted</comment>
+  </data>
   <data name="sendClipboardKept" xml:space="preserve">
     <value>이미 입력한 텍스트는 그대로 두었으며 클립보드는 사용하지 않았습니다.</value>
     <comment>Send screen: Send clipboard was chosen while the text box already held typed text, so the clipboard was not pasted</comment>
@@ -428,6 +460,10 @@
   </data>
   <data name="sendEmptyHint" xml:space="preserve">
     <value>보낼 파일을 추가하세요. 받는 사람은 정확히 이 파일들만 받습니다.</value>
+  </data>
+  <data name="sendFlatpakUnreadable" xml:space="preserve">
+    <value>Flatpak에서는 일부 항목을 읽을 수 없습니다. 파일 추가로 선택하거나 이 창을 닫고 다시 시도하세요.</value>
+    <comment>Linux: shown on the Send screen when another launch hands over a path on the computer that the Flatpak window cannot read (#357). Add files is the sendAddFiles button on the same screen, which opens the file chooser; keep Flatpak as it is</comment>
   </data>
   <data name="sendPreparing" xml:space="preserve">
     <value>파일을 준비하는 중…</value>
@@ -538,6 +574,30 @@
   <data name="settingsServerReset" xml:space="preserve">
     <value>기본값 사용</value>
   </data>
+  <data name="settingsShortcut" xml:space="preserve">
+    <value>키보드 단축키</value>
+    <comment>Linux Settings: heading of the section for the desktop-wide Send clipboard keyboard shortcut (#54)</comment>
+  </data>
+  <data name="settingsShortcutBody" xml:space="preserve">
+    <value>어디서든 클립보드의 텍스트를 바로 보낼 수 있게 채운 상태로 TotalDrop을 엽니다. 코드를 만들기 전까지는 아무것도 전송되지 않습니다.</value>
+    <comment>Linux Settings: explains what the Send clipboard keyboard shortcut does and that nothing is sent automatically (#54)</comment>
+  </data>
+  <data name="settingsShortcutChange" xml:space="preserve">
+    <value>단축키 변경</value>
+    <comment>Linux Settings: button that opens the desktop's shortcut dialog when a key combination is already assigned (#54)</comment>
+  </data>
+  <data name="settingsShortcutManual" xml:space="preserve">
+    <value>이 데스크톱에서는 여기서 앱 단축키를 설정할 수 없습니다. 데스크톱이나 창 관리자 설정에서 다음 명령에 키를 지정하세요:</value>
+    <comment>Linux Settings: shown above the command to bind by hand when the desktop has no GlobalShortcuts portal (#54)</comment>
+  </data>
+  <data name="settingsShortcutSet" xml:space="preserve">
+    <value>단축키 설정</value>
+    <comment>Linux Settings: button that opens the desktop's shortcut dialog to assign a key combination (#54)</comment>
+  </data>
+  <data name="settingsShortcutUnset" xml:space="preserve">
+    <value>설정 안 됨</value>
+    <comment>Linux Settings: shown next to Send clipboard when no key combination is assigned yet (#54)</comment>
+  </data>
   <data name="settingsVersion" xml:space="preserve">
     <value>버전 {version}</value>
   </data>
@@ -593,9 +653,17 @@
     <value>아직 전송이 진행 중입니다. 끝날 때까지 기다리거나 중지한 다음 다시 공유하세요.</value>
     <comment>Android: shown when files are shared to TotalDrop while a send or receive is still running; the shared files are not added</comment>
   </data>
+  <data name="shareOpenAppManually" xml:space="preserve">
+    <value>공유한 항목을 계속 보내려면 TotalDrop을 여세요.</value>
+    <comment>iOS Share Extension fallback message shown after staging shared items when the main app cannot be opened automatically</comment>
+  </data>
   <data name="shareSkipped" xml:space="preserve">
     <value>{count, plural, =1{공유된 항목 1개를 읽을 수 없어 제외했습니다.} other{공유된 항목 {count}개를 읽을 수 없어 제외했습니다.}}</value>
     <comment>Android: shown when some of the items another app shared to TotalDrop could not be read (no read permission, or the app's own files) and were left out; the rest were added</comment>
+  </data>
+  <data name="shareText" xml:space="preserve">
+    <value>텍스트 공유</value>
+    <comment>Receive result: button that shares the received text through the system share sheet (#53)</comment>
   </data>
   <data name="sizeBytes" xml:space="preserve">
     <value>{value} B</value>
