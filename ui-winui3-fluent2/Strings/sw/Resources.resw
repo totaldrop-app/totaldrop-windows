@@ -166,7 +166,7 @@
     <comment>The rendezvous server refused because this address sent too many requests. Same text as cliErrRateLimited</comment>
   </data>
   <data name="errorRelayLimitExceeded" xml:space="preserve">
-    <value>Uhamisho huu unazidi kikomo cha ukubwa cha kipokezi kilichopangishwa. Zima hali ya faragha kwa uhamisho wa moja kwa moja, au tumia kipokezi unachopangisha mwenyewe.</value>
+    <value>Uhamisho huu unazidi kikomo cha ukubwa cha seva ya kati iliyopangishwa. Zima hali ya faragha kwa uhamisho wa moja kwa moja, au tumia seva ya kati unayopangisha mwenyewe.</value>
     <comment>Error shown when a transfer requires the hosted relay (e.g. privacy mode or no direct path) and exceeds the hosted relay size limit (ADR 0027)</comment>
   </data>
   <data name="errorServer" xml:space="preserve">

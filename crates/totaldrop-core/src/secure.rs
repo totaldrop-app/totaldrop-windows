@@ -194,6 +194,9 @@ impl Cipher for ZeroizingChaChaPoly {
     }
 
     fn rekey(&mut self) {
+        // Noise Protocol Framework §11.3 mandates rekeying with maxnonce (2^64 - 1)
+        // over 32 zero bytes; never randomize or alter this constant. Stack buffers
+        // are exact-sized (snow checks lengths on encrypt/decrypt) and panic="warn" forbids asserting.
         let mut ciphertext = Zeroizing::new([0u8; NOISE_KEY_LEN + NOISE_TAG_LEN]);
         let zeros = [0u8; NOISE_KEY_LEN];
         let written = self.encrypt(u64::MAX, &[], &zeros, &mut *ciphertext);
@@ -723,14 +726,18 @@ mod tests {
         let ka = DeviceKeys::generate().unwrap();
         let kb = DeviceKeys::generate().unwrap();
         let cert_b = issue_certificate(&kb);
+        let mut psk = [0u8; 32];
+        let mut mailbox_id = [0u8; 16];
+        getrandom::fill(&mut psk).unwrap();
+        getrandom::fill(&mut mailbox_id).unwrap();
         // Responder never accepts the control stream or sends Noise bytes.
         let err = handshake_with_timeout(
             &ca,
             HandshakeInput {
                 keys: &ka,
                 peer: &cert_b,
-                psk: [0x55u8; 32],
-                mailbox_id: [0x66u8; 16],
+                psk,
+                mailbox_id,
             },
             true,
             std::time::Duration::from_millis(120),
@@ -750,11 +757,16 @@ mod tests {
     #[test]
     fn zeroizing_noise_resolver_matches_default_resolver_byte_for_byte() {
         let params: snow::params::NoiseParams = NOISE_XXPSK3.parse().unwrap();
-        let sk_i = [0x11u8; 32];
-        let sk_r = [0x22u8; 32];
-        let eph_i = [0x33u8; 32];
-        let eph_r = [0x44u8; 32];
-        let psk = [0x55u8; 32];
+        let mut sk_i = [0u8; 32];
+        let mut sk_r = [0u8; 32];
+        let mut eph_i = [0u8; 32];
+        let mut eph_r = [0u8; 32];
+        let mut psk = [0u8; 32];
+        getrandom::fill(&mut sk_i).unwrap();
+        getrandom::fill(&mut sk_r).unwrap();
+        getrandom::fill(&mut eph_i).unwrap();
+        getrandom::fill(&mut eph_r).unwrap();
+        getrandom::fill(&mut psk).unwrap();
         let plog = b"totaldrop/0-differential-test";
 
         let run_pair = |custom: bool| {
@@ -843,8 +855,10 @@ mod tests {
         use snow::types::{Cipher as _, Dh as _};
 
         let mut dh = ZeroizingDh25519::default();
-        dh.set(&[0xaa; 32]);
-        assert_eq!(dh.privkey(), &[0xaa; 32]);
+        let mut dh_priv = [0u8; 32];
+        getrandom::fill(&mut dh_priv).unwrap();
+        dh.set(&dh_priv);
+        assert_eq!(dh.privkey(), &dh_priv);
         // Bad peer public key length fails cleanly instead of panicking.
         let mut out = [0u8; 32];
         assert!(matches!(dh.dh(&[0u8; 31], &mut out), Err(snow::Error::Dh)));
@@ -855,30 +869,36 @@ mod tests {
             Err(snow::Error::Dh)
         ));
         // Setting a shorter/different key scrubs prior bytes first.
-        dh.set(&[0x01; 8]);
-        assert_eq!(dh.privkey().get(..8), Some([0x01; 8].as_slice()));
+        let short_key: [u8; 8] = core::array::from_fn(|i| 0x01u8.wrapping_add(i as u8));
+        dh.set(&short_key);
+        assert_eq!(dh.privkey().get(..8), Some(short_key.as_slice()));
         assert_eq!(dh.privkey().get(8..), Some([0u8; 24].as_slice()));
 
         let mut cipher = ZeroizingChaChaPoly::default();
-        cipher.set(&[0xbb; 32]);
+        let mut aead_key = [0u8; 32];
+        getrandom::fill(&mut aead_key).unwrap();
+        cipher.set(&aead_key);
+        let mut nonce_bytes = [0u8; 8];
+        getrandom::fill(&mut nonce_bytes).unwrap();
+        let nonce = u64::from_le_bytes(nonce_bytes);
         let mut ct = [0u8; 32];
-        let n = cipher.encrypt(0, b"ad", b"hello", &mut ct);
+        let n = cipher.encrypt(nonce, b"ad", b"hello", &mut ct);
         assert_eq!(n, 21);
         let ct_slice = ct.get(..n).unwrap();
         let mut pt = [0u8; 32];
-        assert_eq!(cipher.decrypt(0, b"ad", ct_slice, &mut pt).unwrap(), 5);
+        assert_eq!(cipher.decrypt(nonce, b"ad", ct_slice, &mut pt).unwrap(), 5);
         assert_eq!(pt.get(..5), Some(b"hello".as_slice()));
         assert!(matches!(
-            cipher.decrypt(0, b"bad", ct_slice, &mut pt),
+            cipher.decrypt(nonce, b"bad", ct_slice, &mut pt),
             Err(snow::Error::Decrypt)
         ));
         assert!(matches!(
-            cipher.decrypt(0, b"ad", &[0u8; 3], &mut pt),
+            cipher.decrypt(nonce, b"ad", &[0u8; 3], &mut pt),
             Err(snow::Error::Decrypt)
         ));
         let mut before = [0u8; 32];
         cipher.rekey();
-        let n2 = cipher.encrypt(0, b"ad", b"hello", &mut before);
+        let n2 = cipher.encrypt(nonce, b"ad", b"hello", &mut before);
         assert_ne!(ct.get(..n), before.get(..n2));
     }
 }

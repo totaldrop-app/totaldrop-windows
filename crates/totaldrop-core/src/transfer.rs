@@ -910,7 +910,10 @@ pub struct ScannedFile {
     /// Unix `(st_dev, st_ino)` captured from `fstat` during `scan`.
     #[cfg(unix)]
     pub identity: Option<(u64, u64)>,
-    /// Windows NTFS creation time (100-ns ticks since 1601-01-01) captured during `scan`.
+    /// Windows NTFS creation time (100-ns ticks since 1601-01-01) captured
+    /// during `scan`. Creation time is a weak identity because NTFS tunnelling
+    /// can preserve it across rapid delete/recreate; per-chunk BLAKE3 checks
+    /// protect content integrity.
     #[cfg(windows)]
     pub creation_time: Option<u64>,
 }
@@ -1087,6 +1090,8 @@ fn scan_file(
     #[cfg(windows)]
     let creation_time = {
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        // Creation time is a weak identity (NTFS tunnelling can reuse it);
+        // per-chunk BLAKE3 checks are what protect content integrity.
         if lmeta.file_type().is_symlink()
             || fmeta.file_type().is_symlink()
             || (lmeta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT)
@@ -1350,6 +1355,8 @@ async fn open_verified_regular_file(
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
         let l_ct = lmeta.creation_time();
         let f_ct = fmeta.creation_time();
+        // Creation time is a weak identity (NTFS tunnelling can reuse it);
+        // per-chunk BLAKE3 checks are what protect content integrity.
         if lmeta.file_type().is_symlink()
             || fmeta.file_type().is_symlink()
             || (lmeta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT)
@@ -2108,9 +2115,18 @@ fn is_hard_link_unsupported_error(err: &std::io::Error) -> bool {
 #[cfg(windows)]
 fn tag_windows_motw(path: &Path) -> Result<()> {
     use std::io::Write as _;
-    let prev_mtime = std::fs::symlink_metadata(path)
-        .and_then(|m| m.modified())
-        .ok();
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    // Fail closed if `path` is missing or non-regular so `CREATE_ALWAYS` on
+    // `<path>:Zone.Identifier` can never create a 0-byte ghost base file or
+    // follow a symlink/reparse point.
+    let meta = std::fs::symlink_metadata(path).map_err(Error::Io)?;
+    if !meta.file_type().is_file() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        return Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "cannot tag non-regular file with Mark-of-the-Web",
+        )));
+    }
+    let prev_mtime = meta.modified().ok();
     let mut ads = path.as_os_str().to_os_string();
     ads.push(":Zone.Identifier");
     let ads_path = Path::new(&ads);
@@ -9044,5 +9060,53 @@ mod tests {
         assert!(persist_no_clobber(&tmp, &fresh).unwrap());
         assert_eq!(std::fs::read(&fresh).unwrap(), b"incoming payload");
         assert!(!tmp.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_motw_roundtrip_and_failure_publishes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Hard-link placement path preserves `:Zone.Identifier`.
+        let tmp_link = dir.path().join(".totaldrop-link.part");
+        std::fs::write(&tmp_link, b"linked payload").unwrap();
+        tag_windows_motw(&tmp_link).unwrap();
+        let placed = place_no_clobber(&tmp_link, dir.path(), "linked.bin").unwrap();
+        let mut ads_link = placed.as_os_str().to_os_string();
+        ads_link.push(":Zone.Identifier");
+        match std::fs::read(Path::new(&ads_link)) {
+            Ok(bytes) => assert_eq!(bytes, MOTW_ZONE_IDENTIFIER_PAYLOAD),
+            Err(e) if is_non_ads_motw_error(e.raw_os_error()) => {}
+            Err(e) => panic!("unexpected ADS read error on placed file: {e}"),
+        }
+
+        // Direct `persist_no_clobber` fallback path preserves `:Zone.Identifier`.
+        let tmp_ren = dir.path().join(".totaldrop-ren.part");
+        std::fs::write(&tmp_ren, b"renamed payload").unwrap();
+        tag_windows_motw(&tmp_ren).unwrap();
+        let renamed = dir.path().join("renamed.bin");
+        assert!(persist_no_clobber(&tmp_ren, &renamed).unwrap());
+        let mut ads_ren = renamed.as_os_str().to_os_string();
+        ads_ren.push(":Zone.Identifier");
+        match std::fs::read(Path::new(&ads_ren)) {
+            Ok(bytes) => assert_eq!(bytes, MOTW_ZONE_IDENTIFIER_PAYLOAD),
+            Err(e) if is_non_ads_motw_error(e.raw_os_error()) => {}
+            Err(e) => panic!("unexpected ADS read error on renamed file: {e}"),
+        }
+
+        // Tagging failure fails closed, creates no ghost base file, and publishes nothing.
+        let missing = dir.path().join(".missing.part");
+        let dest_target = dir.path().join("must-not-exist.bin");
+        assert!(tag_windows_motw(&missing).is_err());
+        assert!(
+            !missing.exists(),
+            "failed MotW tagging must not create a ghost base file"
+        );
+        assert!(tag_windows_motw(dir.path()).is_err());
+        let res = tag_windows_motw(&missing)
+            .and_then(|()| place_no_clobber(&missing, dir.path(), "must-not-exist.bin"));
+        assert!(res.is_err());
+        assert!(!missing.exists());
+        assert!(!dest_target.exists());
     }
 }
